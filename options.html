@@ -1,0 +1,1538 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>多站点会话保活助手 · 设置</title>
+  <link rel="icon" type="image/png" href="icons/icon32.png" />
+  <style>
+    :root {
+      --bg-canvas: #FAF8F5;
+      --bg-track: #EFECE5;
+      --bg-subtle: #F5F2EB;
+      --surface: #FFFFFF;
+      --border: #E8E3DA;
+      --border-strong: #D6CFC2;
+      --ink: #1C1917;
+      --ink-secondary: #57534E;
+      --ink-muted: #78716C;
+      --ink-faint: #A8A29E;
+      --sage: #1F5C4B;
+      --sage-hover: #17483A;
+      --sage-soft: #EBF3F0;
+      --sage-border: #C4DDD4;
+      --terracotta: #C26D3A;
+      --terracotta-soft: #FDF1EA;
+      --terracotta-border: #F2D2BF;
+      --brick: #B83B3B;
+      --brick-soft: #FDF0F0;
+      --brick-border: #F4CACA;
+      --charcoal: #262320;
+      --charcoal-hover: #141210;
+      --terminal-bg: #1C1917;
+      --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+      --shadow-card: 0 1px 2px rgba(28, 25, 23, 0.03), 0 6px 20px rgba(28, 25, 23, 0.02);
+      --shadow-pill: 0 1px 3px rgba(28, 25, 23, 0.08), 0 1px 1px rgba(28, 25, 23, 0.04);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: var(--font-sans);
+      margin: 0;
+      padding: 28px 24px 36px;
+      background-color: var(--bg-canvas);
+      background-image:
+        radial-gradient(circle at 12% 8%, rgba(31, 92, 75, 0.04) 0%, transparent 40%),
+        radial-gradient(circle at 88% 92%, rgba(194, 109, 58, 0.045) 0%, transparent 42%);
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.55;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 1040px;
+      margin: 0 auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 顶部画廊式抬头 */
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(28, 25, 23, 0.12);
+      flex-shrink: 0;
+    }
+    .brand-mark img { width: 100%; height: 100%; display: block; }
+    .brand-text h1 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--ink);
+      line-height: 1.25;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .brand-sub {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+      letter-spacing: 0.02em;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0;
+      border: 1px solid transparent;
+    }
+    .status-pill .sdot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .pill-on { background: var(--sage-soft); color: var(--sage); border-color: var(--sage-border); }
+    .pill-on .sdot { background: var(--sage); }
+    .pill-off { background: var(--bg-track); color: var(--ink-muted); border-color: var(--border); }
+    .pill-off .sdot { background: var(--ink-faint); }
+    .pill-scan { background: var(--terracotta-soft); color: var(--terracotta); border-color: var(--terracotta-border); }
+    .pill-scan .sdot { background: var(--terracotta); }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toast-bar {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 999px;
+      display: none;
+    }
+    .toast-ok { display: inline-block; background: var(--sage-soft); color: var(--sage); border: 1px solid var(--sage-border); }
+    .toast-err { display: inline-block; background: var(--brick-soft); color: var(--brick); border: 1px solid var(--brick-border); }
+    .toast-warn { display: inline-block; background: var(--terracotta-soft); color: var(--terracotta); border: 1px solid var(--terracotta-border); }
+
+    /* 暖沙居中胶囊式 5 页签导航 */
+    .tab-wrap {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 24px;
+    }
+    .tab-bar {
+      display: inline-flex;
+      gap: 4px;
+      background: var(--bg-track);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px;
+      max-width: 100%;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 18px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.18s ease;
+    }
+    .tab-btn:hover { color: var(--ink); }
+    .tab-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: var(--shadow-pill);
+    }
+    .tab-badge {
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(28, 25, 23, 0.07);
+      color: var(--ink-secondary);
+    }
+    .tab-btn.active .tab-badge {
+      background: var(--sage-soft);
+      color: var(--sage);
+    }
+    .tab-badge.scanning {
+      background: var(--terracotta);
+      color: #fff;
+    }
+
+    .tab-panel { display: none; animation: fadeIn 0.2s ease; }
+    .tab-panel.active { display: block; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 通用按钮系统 */
+    button {
+      font-family: var(--font-sans);
+      padding: 8px 16px;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: var(--bg-subtle); border-color: #C4BCAE; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary {
+      background: var(--sage);
+      color: #fff;
+      border-color: var(--sage);
+    }
+    button.primary:hover { background: var(--sage-hover); border-color: var(--sage-hover); }
+    button.charcoal {
+      background: var(--charcoal);
+      color: #FAF8F5;
+      border-color: var(--charcoal);
+    }
+    button.charcoal:hover { background: var(--charcoal-hover); }
+    button.danger {
+      color: var(--brick);
+      border-color: var(--brick-border);
+      background: var(--brick-soft);
+    }
+    button.danger:hover { background: #FBE2E2; }
+    button.sm { padding: 5px 12px; font-size: 12px; }
+    button.rect { border-radius: 9px; }
+
+    /* 通用暖白卡片 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px 24px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .card h2 {
+      margin: 0 0 6px;
+      font-family: var(--font-serif);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .desc { color: var(--ink-muted); font-size: 12.5px; margin: 0 0 16px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .top-btn {
+      height: 36px;
+      padding: 0 16px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .top-btn-enable {
+      background: var(--sage-soft);
+      color: var(--sage);
+      border: 1px solid var(--sage-border);
+    }
+    .top-btn-enable:hover:not(:disabled) {
+      background: #DCECE6;
+      border-color: #A7CFC2;
+    }
+    .top-btn-pause {
+      background: var(--terracotta-soft);
+      color: var(--terracotta);
+      border: 1px solid var(--terracotta-border);
+    }
+    .top-btn-pause:hover:not(:disabled) {
+      background: #FBE5D8;
+      border-color: #E7BCA2;
+    }
+    .top-btn-ping {
+      background: var(--sage);
+      color: #fff;
+      border: 1px solid var(--sage);
+      box-shadow: 0 2px 6px rgba(31, 92, 75, 0.18);
+    }
+    .top-btn-ping:hover:not(:disabled) {
+      background: var(--sage-hover);
+      border-color: var(--sage-hover);
+    }
+
+    /* ========================================
+       页签 1：顶部汇总条 + 分站点实时保活总览卡片
+       ======================================== */
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 820px) {
+      .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin: 4px 2px 12px;
+    }
+    .section-title {
+      font-family: var(--font-serif);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section-count {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: var(--bg-track);
+      padding: 1px 8px;
+      border-radius: 999px;
+    }
+    .sum-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .sum-label { font-size: 11.5px; color: var(--ink-muted); margin-bottom: 4px; }
+    .sum-val {
+      font-family: var(--font-serif);
+      font-size: 24px;
+      font-weight: 600;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+    .sum-val.sage { color: var(--sage); }
+
+    .halo-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .halo-dot::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .halo-sage { background: var(--sage-soft); }
+    .halo-sage::after { background: var(--sage); }
+    .halo-terra { background: var(--terracotta-soft); }
+    .halo-terra::after { background: var(--terracotta); }
+    .halo-brick { background: var(--brick-soft); }
+    .halo-brick::after { background: var(--brick); }
+    .halo-muted { background: var(--bg-track); }
+    .halo-muted::after { background: var(--ink-faint); }
+
+    /* 分站点独立保活总览网格 */
+    .bento-sites {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 820px) {
+      .bento-sites { grid-template-columns: 1fr; }
+    }
+    .site-bento-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.15s ease;
+    }
+    .site-bento-card:hover {
+      border-color: var(--border-strong);
+    }
+    .site-bento-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .site-bento-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .site-bento-name {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .soft-tag {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .soft-tag-sage { background: var(--sage-soft); color: var(--sage); }
+    .soft-tag-terra { background: var(--terracotta-soft); color: var(--terracotta); }
+    .soft-tag-brick { background: var(--brick-soft); color: var(--brick); }
+    .soft-tag-stone { background: var(--bg-subtle); color: var(--ink-muted); }
+
+    .site-bento-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+    }
+    .site-domain-line {
+      font-size: 12px;
+      color: var(--ink-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .route-pill {
+      display: block;
+      width: 100%;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 7px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 单站点 4 格实时指标 */
+    .site-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .sm-item { min-width: 0; }
+    .sm-k { font-size: 11px; color: var(--ink-muted); }
+    .sm-v {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sm-v.sage { color: var(--sage); }
+    .sm-v.terra { color: var(--terracotta); }
+
+    /* 单站点真实最近 16 次保活脉搏条 */
+    .pulse-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .pulse-label { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+    .pulse-bars {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(16, 1fr);
+      gap: 4px;
+      height: 18px;
+      align-items: end;
+    }
+    .pbar {
+      height: 100%;
+      border-radius: 3px;
+      background: var(--bg-track);
+      transition: transform 0.12s ease;
+    }
+    .pbar:hover { transform: scaleY(1.18); }
+    .pbar-ok { background: var(--sage); }
+    .pbar-warn { background: var(--terracotta); }
+    .pbar-exp { background: var(--brick); }
+
+    .site-bento-foot {
+      margin-top: auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .site-bento-sub {
+      min-width: 0;
+      flex: 1;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 通知诊断条 */
+    .notif-diag {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 11px 14px;
+      margin-bottom: 14px;
+      border-radius: 12px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+    }
+
+    /* 方案二招牌：一体化文字胶囊操作条（手动保活 · 探测 · 日志 · 编辑） */
+    .action-capsule {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 5px;
+      flex-shrink: 0;
+    }
+    .cap-btn {
+      border: none;
+      background: transparent;
+      padding: 3px 7px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .cap-btn:hover:not(:disabled) {
+      background: var(--surface);
+      color: var(--sage);
+      box-shadow: 0 1px 2px rgba(28, 25, 23, 0.06);
+    }
+    .cap-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+    .cap-sep { color: var(--border-strong); font-size: 11px; user-select: none; }
+
+    /* 底部轻量白名单复制条 */
+    .whitelist-strip {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .whitelist-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+    .copy-pill {
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-secondary);
+    }
+    .copy-pill:hover {
+      border-color: var(--sage-border);
+      color: var(--sage);
+      background: var(--sage-soft);
+    }
+
+    /* ========================================
+       表单与控件系统（统一暖纸画廊风）
+       ======================================== */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 760px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block;
+      font-weight: 500;
+      margin-bottom: 5px;
+      color: var(--ink-secondary);
+      font-size: 12px;
+    }
+    .label-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 5px;
+    }
+    .label-row label { margin-bottom: 0; }
+
+    .help-tip {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--bg-track);
+      color: var(--ink-muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: help;
+      user-select: none;
+      flex-shrink: 0;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .help-tip:hover, .help-tip:focus {
+      background: var(--sage);
+      color: #fff;
+      outline: none;
+    }
+    .help-tip::after {
+      content: attr(data-tip);
+      position: absolute;
+      bottom: calc(100% + 9px);
+      left: 50%;
+      transform: translateX(-50%);
+      width: 268px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--ink);
+      color: #FAF8F5;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.55;
+      white-space: normal;
+      text-align: left;
+      box-shadow: 0 10px 24px rgba(28, 25, 23, 0.24);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 60;
+      transition: opacity 0.15s ease;
+    }
+    .help-tip::before {
+      content: "";
+      position: absolute;
+      bottom: calc(100% + 3px);
+      left: 50%;
+      transform: translateX(-50%);
+      border: 6px solid transparent;
+      border-top-color: var(--ink);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 60;
+      transition: opacity 0.15s ease;
+    }
+    .help-tip.tip-left::after { left: -8px; transform: none; }
+    .help-tip.tip-right::after { left: auto; right: -8px; transform: none; }
+    .help-tip:hover::after, .help-tip:hover::before,
+    .help-tip:focus::after, .help-tip:focus::before {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .field input[type="text"],
+    .field input[type="number"],
+    .field select,
+    .field textarea {
+      width: 100%;
+      padding: 8px 11px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 13px;
+      font-family: var(--font-mono);
+      background: var(--bg-canvas);
+      color: var(--ink);
+      transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    }
+    .field input.text-normal { font-family: var(--font-sans); }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      outline: none;
+      background: var(--surface);
+      border-color: var(--sage);
+      box-shadow: 0 0 0 3px rgba(31, 92, 75, 0.12);
+    }
+
+    .switch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    @media (max-width: 760px) { .switch-grid { grid-template-columns: 1fr; } }
+    .switch-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .switch-item:hover { border-color: var(--border-strong); }
+    .switch-item input[type="checkbox"] {
+      margin-top: 3px;
+      accent-color: var(--sage);
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+    .switch-item strong { display: block; font-size: 13px; color: var(--ink); }
+    .switch-item span { display: block; font-size: 12px; color: var(--ink-muted); margin-top: 2px; }
+
+    /* 页签 2：左右分栏站点管理 */
+    .split-layout { display: grid; grid-template-columns: 256px 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 780px) { .split-layout { grid-template-columns: 1fr; } }
+    .site-sidebar {
+      position: sticky;
+      top: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+      box-shadow: var(--shadow-card);
+    }
+    .sticky-site-bar {
+      position: sticky;
+      bottom: 14px;
+      z-index: 30;
+      margin-top: 16px;
+      padding: 11px 16px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 24px rgba(28, 25, 23, 0.08), 0 2px 6px rgba(28, 25, 23, 0.04);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .site-nav-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+    .site-nav-item {
+      text-align: left;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      background: var(--bg-canvas);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .site-nav-item:hover { background: var(--bg-subtle); border-color: var(--border); }
+    .site-nav-item.active {
+      background: var(--sage-soft);
+      border-color: var(--sage-border);
+    }
+    .site-nav-name {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .site-nav-dom {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+      word-break: break-all;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .dot-on { background: var(--sage); }
+    .dot-off { background: var(--ink-faint); }
+
+    /* 页签 3：接口探测器 */
+    .sniffer-bar {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      padding: 12px 14px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .sniffer-bar select {
+      padding: 7px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      font-size: 13px;
+      min-width: 240px;
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .sniffer-steps {
+      background: var(--sage-soft);
+      border: 1px solid var(--sage-border);
+      color: #1A473A;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 12.5px;
+      margin-bottom: 14px;
+    }
+    .candidate-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .candidate {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: var(--bg-canvas);
+    }
+    .candidate.recommended { border-left: 3px solid var(--sage); background: #F5FAF8; }
+    .candidate.neutral { border-left: 3px solid var(--terracotta); }
+    .candidate.risky { border-left: 3px solid var(--brick); background: var(--brick-soft); opacity: 0.88; }
+    .cand-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tag-recommended { background: var(--sage-soft); color: var(--sage); }
+    .tag-neutral { background: var(--terracotta-soft); color: var(--terracotta); }
+    .tag-risky { background: var(--brick-soft); color: var(--brick); }
+    .tag-method { background: var(--bg-track); color: var(--ink); font-family: var(--font-mono); }
+    .cand-path { font-family: var(--font-mono); font-size: 12px; word-break: break-all; color: var(--ink); }
+    .cand-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 9px;
+      margin-top: 6px;
+      word-break: break-all;
+      max-height: 64px;
+      overflow-y: auto;
+    }
+
+    .test-box {
+      margin-top: 12px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      display: none;
+    }
+    .test-ok { background: var(--sage-soft); border: 1px solid var(--sage-border); color: #164437; }
+    .test-err { background: var(--brick-soft); border: 1px solid var(--brick-border); color: var(--brick); }
+
+    /* 页签 5：分站点独立日志 */
+    .log-site-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .log-site-pill {
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--bg-canvas);
+      color: var(--ink-secondary);
+    }
+    .log-site-pill.active {
+      background: var(--sage);
+      color: #fff;
+      border-color: var(--sage);
+      font-weight: 600;
+    }
+    .log-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .search-input {
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 12px;
+      width: 230px;
+      background: var(--bg-canvas);
+      color: var(--ink);
+    }
+    .search-input:focus {
+      outline: none;
+      border-color: var(--sage);
+      background: var(--surface);
+    }
+    .logs {
+      height: 430px;
+      overflow-y: auto;
+      background: var(--terminal-bg);
+      color: #E7E5E4;
+      padding: 14px 16px;
+      border-radius: 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+    }
+    .logs::-webkit-scrollbar { width: 8px; }
+    .logs::-webkit-scrollbar-thumb { background: #44403C; border-radius: 4px; }
+    .log-SUCCESS { color: #6EE7B7; }
+    .log-WARN { color: #FCD34D; }
+    .log-ERROR { color: #FCA5A5; }
+    .log-INFO { color: #BAE6FD; }
+    .filter-pill { padding: 4px 11px; font-size: 12px; border-radius: 999px; }
+    .filter-pill.active { background: var(--ink); color: #FAF8F5; border-color: var(--ink); }
+
+    /* 概览卡片右上角开关 */
+    .ios-switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .ios-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .ios-track {
+      width: 38px;
+      height: 22px;
+      border-radius: 999px;
+      background: #D6CFC2;
+      position: relative;
+      transition: background 0.18s ease;
+    }
+    .ios-track::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(28, 25, 23, 0.2);
+      transition: transform 0.18s ease;
+    }
+    .ios-switch input:checked + .ios-track {
+      background: var(--sage);
+    }
+    .ios-switch input:checked + .ios-track::after {
+      transform: translateX(16px);
+    }
+    .ios-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      min-width: 26px;
+    }
+    .ios-switch input:checked ~ .ios-label {
+      color: var(--sage);
+    }
+
+    /* 后台自动同步 Token 提示条 */
+    .sync-banner {
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      border-radius: 12px;
+      background: var(--sage-soft);
+      border: 1px solid var(--sage-border);
+      color: #164437;
+      font-size: 12.5px;
+    }
+    .sync-banner.show { display: flex; }
+
+    /* 高级请求参数折叠块 */
+    .adv-details {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-canvas);
+      margin-top: 6px;
+      margin-bottom: 12px;
+      overflow: visible;
+    }
+    .adv-details summary {
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 14px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      user-select: none;
+    }
+    .adv-details summary::-webkit-details-marker { display: none; }
+    .adv-details summary::before {
+      content: "▸";
+      display: inline-block;
+      margin-right: 6px;
+      color: var(--ink-muted);
+      transition: transform 0.15s ease;
+    }
+    .adv-details[open] summary::before { transform: rotate(90deg); }
+    .adv-details-body {
+      padding: 4px 14px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 0 0 12px 12px;
+    }
+    .adv-summary-meta {
+      font-weight: 400;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+    }
+
+    .dirty-indicator {
+      color: var(--terracotta);
+      font-weight: 600;
+    }
+
+    .warn-inline { color: var(--terracotta); font-size: 12px; margin-top: 5px; display: none; }
+    .muted { color: var(--ink-muted); font-size: 12px; }
+
+    /* 出版物式底部版权栏 */
+    .colophon {
+      margin-top: auto;
+      padding-top: 22px;
+    }
+    .colophon-inner {
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--ink-muted);
+      letter-spacing: 0.03em;
+    }
+    .colophon-inner strong {
+      color: var(--ink-secondary);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部编辑画廊抬头 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <img src="icons/icon128.png" alt="多站点会话保活助手 Logo" />
+        </div>
+        <div class="brand-text">
+          <h1>
+            多站点会话保活助手
+            <span id="statusPill" class="status-pill pill-off"><span class="sdot"></span><span id="statusPillText">加载中</span></span>
+          </h1>
+          <div class="brand-sub">静默守护每一次云端会话 · 跨页签后台稳定续期</div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <span id="saveToast" class="toast-bar"></span>
+        <button id="btnEnableAll" class="top-btn top-btn-enable">全部开启</button>
+        <button id="btnDisableAll" class="top-btn top-btn-pause">全部暂停</button>
+        <button id="btnManualAll" class="top-btn top-btn-ping">全部手动保活</button>
+      </div>
+    </header>
+
+    <!-- 暖沙胶囊式 5 页签导航 -->
+    <div class="tab-wrap">
+      <nav class="tab-bar" id="tabBar" role="tablist">
+        <button class="tab-btn active" data-tab="overview">
+          <span>概览与状态</span>
+          <span id="badgeOpenTabs" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="sites">
+          <span>网站与接口管理</span>
+          <span id="badgeSites" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="sniffer">
+          <span>接口自动探测</span>
+          <span id="badgeSniffer" class="tab-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="strategy">
+          <span>全局策略与通知</span>
+        </button>
+        <button class="tab-btn" data-tab="logs">
+          <span>分站点运行日志</span>
+          <span id="badgeLogs" class="tab-badge">0</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- 页签 1：全局摘要 + 分站点独立实时保活总览 -->
+    <section class="tab-panel active" id="panel-overview">
+      <div class="summary-strip">
+        <div class="sum-tile">
+          <div class="sum-label">已启用站点</div>
+          <div id="sumSites" class="sum-val">0</div>
+        </div>
+        <div class="sum-tile">
+          <div class="sum-label">在线守护页签</div>
+          <div id="sumTabs" class="sum-val sage">0</div>
+        </div>
+        <div class="sum-tile">
+          <div class="sum-label">今日总续期</div>
+          <div id="sumToday" class="sum-val">0 次</div>
+        </div>
+        <div class="sum-tile">
+          <div class="sum-label">今日整体成功率</div>
+          <div id="sumRate" class="sum-val sage">--</div>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <div class="section-title">
+          <span>守护站点</span>
+          <span id="overviewSiteCountBadge" class="section-count">0</span>
+        </div>
+        <button id="btnOverviewAddSite" class="sm top-btn-enable">+ 新增保活网站</button>
+      </div>
+
+      <!-- 各网站专属实时保活总览卡片 -->
+      <div id="overviewGrid" class="bento-sites">
+        <div class="site-bento-card"><span class="muted">正在加载各站点实时保活总览...</span></div>
+      </div>
+
+      <!-- 底部轻量 Edge 休眠白名单快捷复制条 -->
+      <div class="whitelist-strip">
+        <span class="whitelist-label">Edge 休眠白名单与诊断快捷复制</span>
+        <div id="copyHelpers" class="btn-row"></div>
+      </div>
+    </section>
+
+    <!-- 页签 2：网站与接口管理 -->
+    <section class="tab-panel" id="panel-sites">
+      <div class="split-layout">
+        <div class="site-sidebar">
+          <button id="btnAddSite" class="primary" style="width:100%;">+ 新增保活网站</button>
+          <div id="siteNavList" class="site-nav-list"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:0;">
+          <h2>
+            <span id="siteEditorTitle">网站配置</span>
+            <div class="btn-row">
+              <button id="btnGoSniffSite" class="sm">去探测此网站接口</button>
+              <button id="btnDeleteSite" class="sm danger">删除此网站</button>
+            </div>
+          </h2>
+          <p class="desc">新增自定义域名（非 *.kdgalaxy.com）时，点击「保存此网站设置」会自动弹出 Edge 权限授权框，点击允许即可接管保活与接口探测。</p>
+
+          <div id="tokenSyncBanner" class="sync-banner">
+            <span id="tokenSyncText">检测到后台已自动同步该站点的最新 Token 与请求体参数。</span>
+            <div class="btn-row">
+              <button id="btnReloadSyncedSite" class="sm primary">载入最新内容</button>
+              <button id="btnDismissSyncedSite" class="sm">稍后</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="sName">自定义显示名（弹窗与桌面通知使用）</label>
+              <input id="sName" class="text-normal" type="text" placeholder="例如：金蝶正式 / 公司 OA / CRM 后台" />
+            </div>
+            <div class="field">
+              <label for="sDomain">网站域名（支持 *.domain.com 或 host:port）</label>
+              <input id="sDomain" type="text" placeholder="例如：example.kdgalaxy.com" />
+            </div>
+          </div>
+
+          <div class="switch-grid">
+            <label class="switch-item">
+              <input id="sEnabled" type="checkbox" />
+              <div>
+                <strong>启用此网站自动保活</strong>
+                <span>关闭后仅暂停该网站，不影响其他网站。</span>
+              </div>
+            </label>
+            <label class="switch-item">
+              <input id="sPokeFrontend" type="checkbox" />
+              <div>
+                <strong>同步发送前端无害活跃信号</strong>
+                <span>每次续期成功后向该站页签派发无副作用 mousemove。</span>
+              </div>
+            </label>
+            <label class="switch-item" style="grid-column: 1 / -1;">
+              <input id="sAutoSyncToken" type="checkbox" />
+              <div>
+                <div class="label-row" style="margin-bottom:0;">
+                  <strong>鉴权失败或重登后自动刷新 Token 与请求体</strong>
+                  <span class="help-tip tip-left" tabindex="0" data-tip="重新登录导致 Token 变化时，自动捕获同接口 HTTP 200 请求，或在鉴权失败/页面重载后从同站成功请求与页面存储中提取新 Token，校验通过后自动覆盖并保存，无需手动修改。">?</span>
+                </div>
+                <span>自动追踪重新登录后的新 Token，校验通过后静默更新请求体、查询参数及请求头并自动保存。</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <div class="label-row">
+                <label for="sIdleMin">闲置触发阈值（分钟）</label>
+                <span class="help-tip tip-left" tabindex="0" data-tip="你连续多久没有在该网站点击、输入或滚动页面后，扩展才开始介入保活。例如设为 8 分钟：你正常操作时不打扰；切走页签或停止操作满 8 分钟后自动开始保活。">?</span>
+              </div>
+              <input id="sIdleMin" type="number" min="1" max="120" />
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label for="sIntervalMin">保活执行间隔（分钟）</label>
+                <span class="help-tip" tabindex="0" data-tip="进入保活状态后，每隔多少分钟向该网站发送一次轻量只读请求来续期会话。若网站 60 分钟超时，建议设为 10～15 分钟（每小时仅请求 4～6 次，既稳妥又低负载）。">?</span>
+              </div>
+              <input id="sIntervalMin" type="number" min="1" max="120" />
+              <div id="sIntervalWarn" class="warn-inline">⚠️ 小于 3 分钟仅建议短时测试，日常建议 10~15 分钟。</div>
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label for="sNotifyMode">桌面通知策略</label>
+                <span class="help-tip tip-right" tabindex="0" data-tip="可按网站单独控制通知打扰程度：跟随全局默认、成功与失效都提醒、仅会话失效时强提醒，或完全静默仅记日志。">?</span>
+              </div>
+              <select id="sNotifyMode" class="text-normal">
+                <option value="inherit">跟随全局默认</option>
+                <option value="all">成功与失效都通知</option>
+                <option value="expired_only">仅失效时通知</option>
+                <option value="silent">静默（仅记日志）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="sMethod">保活请求方法</label>
+              <select id="sMethod">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sEndpoint">保活只读接口路径（相对路径，以 / 开头）</label>
+              <input id="sEndpoint" type="text" placeholder="/api/user/heartbeat 或 /k3cloud/..." />
+            </div>
+          </div>
+
+          <details id="sAdvancedBox" class="adv-details">
+            <summary>
+              <span>高级请求参数（请求体 / 请求头 / 单站失效关键字）</span>
+              <span id="advSummaryMeta" class="adv-summary-meta">默认参数</span>
+            </summary>
+            <div class="adv-details-body">
+              <div class="field" style="margin-top:8px;">
+                <label for="sContentType">Content-Type（仅 POST 生效）</label>
+                <input id="sContentType" type="text" placeholder="application/json; charset=UTF-8" />
+              </div>
+
+              <div class="field" id="sPostBodyWrap">
+                <label for="sPostBody">POST 请求体（仅 POST 生效，建议通过「接口自动探测」一键填入）</label>
+                <textarea id="sPostBody" rows="3" placeholder="{}"></textarea>
+              </div>
+
+              <div class="field">
+                <label for="sCustomHeaders">附加请求头（可选，JSON 对象格式）</label>
+                <textarea id="sCustomHeaders" rows="2" placeholder='例如: {"lcid": "2052"}'></textarea>
+              </div>
+
+              <div class="field" style="margin-bottom:0;">
+                <div class="label-row">
+                  <label for="sExpiredKeywords">该站点额外失效关键字（可选，逗号分隔）</label>
+                  <span class="help-tip tip-left" tabindex="0" data-tip="用于补充该系统特有的鉴权失败返回特征（例如 errcode:40001 或 UNAUTH），会与「全局策略」中的失效关键字自动合并生效。">?</span>
+                </div>
+                <textarea id="sExpiredKeywords" rows="2" placeholder='可选，例如: "code":401,errcode:40001,token无效'></textarea>
+              </div>
+            </div>
+          </details>
+
+          <div id="siteTestResult" class="test-box"></div>
+          <div class="sticky-site-bar">
+            <span id="siteBarHint" class="muted">修改后点击右侧按钮保存生效</span>
+            <div class="btn-row">
+              <button id="btnTestSite">测试此网站接口</button>
+              <button id="btnSaveSite" class="primary">保存此网站设置</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页签 3：单站点接口自动探测 -->
+    <section class="tab-panel" id="panel-sniffer">
+      <div class="card">
+        <h2>
+          <span>单站点只读接口自动探测</span>
+          <span id="snifferTimer" class="muted">未开启探测</span>
+        </h2>
+
+        <div class="sniffer-bar">
+          <label for="snifferSiteSelect" style="font-weight:600;color:var(--ink-secondary);">当前探测目标网站</label>
+          <select id="snifferSiteSelect"></select>
+          <button id="btnStartSniff" class="primary">开始探测（2 分钟）</button>
+          <button id="btnStopSniff">停止探测</button>
+          <button id="btnClearSniff">清空该站结果</button>
+        </div>
+
+        <div class="sniffer-steps">
+          <b>3 步为任意网站自动找只读保活接口：</b>
+          ① 在上方选定目标网站并点「开始探测」 →
+          ② 切到该网站已登录的标签页，点一下<b>个人头像 / 消息通知 / 刷新只读列表</b> →
+          ③ 回到本页签，选一条带「推荐只读候选」标签的接口，先点「测试」确认返回 200，再点「一键采用到此网站」。
+        </div>
+
+        <div class="btn-row" style="justify-content:flex-end;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-muted);cursor:pointer;">
+            <input id="chkHideRisky" type="checkbox" checked style="accent-color:var(--sage);" />
+            隐藏疑似写操作/退出接口
+          </label>
+        </div>
+
+        <div id="snifferTestResult" class="test-box"></div>
+        <div id="candidatesContainer" class="candidate-list">
+          <div class="muted" style="margin-top:6px;">该网站尚未捕获到接口记录。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页签 4：全局策略与通知 -->
+    <section class="tab-panel" id="panel-strategy">
+      <div class="card">
+        <h2>默认桌面通知与页签保护</h2>
+        <p class="desc">各网站的保活开关请在「概览与状态」右上角或「网站与接口管理」中控制（顶部提供「全部开启 / 全部暂停」快捷操作）。</p>
+        <div class="switch-grid">
+          <label class="switch-item">
+            <input id="gNotifySuccess" type="checkbox" />
+            <div>
+              <strong>默认：保活成功弹出桌面通知</strong>
+              <span>站点选择“跟随全局默认”时生效，提示具体网站名称。</span>
+            </div>
+          </label>
+          <label class="switch-item">
+            <input id="gNotifyExpired" type="checkbox" />
+            <div>
+              <strong>默认：会话失效弹出桌面通知</strong>
+              <span>检测到登录失效时立即提醒，点击通知可直接跳回该页签。</span>
+            </div>
+          </label>
+          <label class="switch-item" style="grid-column: 1 / -1;">
+            <input id="gProtectDiscard" type="checkbox" />
+            <div>
+              <strong>自动禁止 Edge 丢弃已启用网站的标签页</strong>
+              <span>锁定 autoDiscardable = false，防止未保存表单被内存回收卸载。</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="notif-diag">
+          <div>
+            <strong style="font-size:12.5px;">桌面通知状态诊断：</strong>
+            <span id="notifPermStatus" class="muted">检测中...</span>
+            <div class="muted" style="margin-top:2px;">若测试后仍未见 macOS 右上角横幅，请检查「系统设置 → 通知 → Microsoft Edge」已开启“允许通知”且未开启专注/勿扰模式。</div>
+          </div>
+          <button id="btnTestNotif" class="sm">发送测试通知</button>
+        </div>
+        <div id="notifTestResult" class="test-box" style="margin-bottom:14px;"></div>
+
+        <h2 style="margin-top:16px;">全局异常重试与失效关键字</h2>
+        <p class="desc">单个网站的闲置阈值与保活间隔请在「网站与接口管理」中分别配置；此处为所有网站共享的异常重试与超时参数。</p>
+
+        <div class="grid-3">
+          <div class="field">
+            <div class="label-row">
+              <label for="gTimeoutSec">单次请求超时（秒）</label>
+              <span class="help-tip tip-left" tabindex="0" data-tip="单次保活请求最多等待服务器响应的秒数。超过这个时间仍未收到回复，就判定本次请求超时失败，并自动进入失败重试流程（默认 15 秒）。">?</span>
+            </div>
+            <input id="gTimeoutSec" type="number" min="3" max="60" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label for="gRetryMin">失败重试间隔（分钟）</label>
+              <span class="help-tip" tabindex="0" data-tip="某次保活请求失败（如网络临时抖动或超时）后，等待多少分钟再发起下一次重试（默认 2 分钟）。">?</span>
+            </div>
+            <input id="gRetryMin" type="number" min="1" max="30" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label for="gMaxFailures">连续失败降频阈值（次）</label>
+              <span class="help-tip tip-right" tabindex="0" data-tip="连续失败达到多少次后，判定可能是断网或服务暂时不可用，自动降低重试频率以避免频繁无效请求（默认 3 次）。">?</span>
+            </div>
+            <input id="gMaxFailures" type="number" min="1" max="20" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label for="gLongRetryMin">降频长退避间隔（分钟）</label>
+              <span class="help-tip tip-left" tabindex="0" data-tip="连续失败达到「降频阈值」后，拉长后的重试间隔时间。例如设为 10 分钟，等网络或服务恢复后一旦探测成功，就会自动恢复正常保活频率。">?</span>
+            </div>
+            <input id="gLongRetryMin" type="number" min="2" max="60" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label for="gLogRetentionDays">日志保存时长（天）</label>
+              <span class="help-tip" tabindex="0" data-tip="设置运行日志的自动保留天数（默认 7 天，可设 1～365 天）。超过该天数的历史日志会自动清理，避免长期积累占用空间。">?</span>
+            </div>
+            <input id="gLogRetentionDays" type="number" min="1" max="365" />
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:0;">
+          <label for="gExpiredKeywords">登录失效识别关键字（逗号分隔，响应命中任意关键字即判定会话失效）</label>
+          <textarea id="gExpiredKeywords" rows="2"></textarea>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>全部配置备份与重置</h2>
+        <p class="desc">导出或导入所有网站和全局参数（不含任何账号、密码或 Cookie）。</p>
+        <div class="btn-row">
+          <button id="btnExportAll">导出配置 (JSON)</button>
+          <button id="btnImportAll">导入配置 (JSON)</button>
+          <input id="fileImportAll" type="file" accept="application/json,.json" style="display:none;" />
+          <button id="btnResetAll" class="danger">恢复默认配置</button>
+        </div>
+      </div>
+
+      <div class="sticky-site-bar">
+        <span id="globalBarHint" class="muted">修改全局策略后点击右侧按钮保存生效</span>
+        <button id="btnSaveGlobal" class="primary">保存全局策略</button>
+      </div>
+    </section>
+
+    <!-- 页签 5：分站点独立运行日志 -->
+    <section class="tab-panel" id="panel-logs">
+      <div class="card">
+        <h2>
+          <span>分站点独立运行日志</span>
+          <div class="btn-row">
+            <button id="btnCopyLog" class="sm">复制当前站点日志</button>
+            <button id="btnExportLog" class="sm">导出当前 .log</button>
+            <button id="btnClearLog" class="sm danger">清空当前站点日志</button>
+          </div>
+        </h2>
+
+        <div id="logSitePills" class="log-site-pills"></div>
+
+        <div class="log-toolbar">
+          <div class="btn-row" id="logFilters">
+            <button class="filter-pill active" data-level="ALL">全部</button>
+            <button class="filter-pill" data-level="SUCCESS">成功</button>
+            <button class="filter-pill" data-level="WARN">警告</button>
+            <button class="filter-pill" data-level="ERROR">错误</button>
+            <button class="filter-pill" data-level="INFO">信息</button>
+          </div>
+          <input id="logSearch" class="search-input" type="text" placeholder="搜索当前站点日志关键字..." />
+        </div>
+        <div id="logsBox" class="logs"></div>
+      </div>
+    </section>
+
+    <!-- 出版物式页脚版权栏 -->
+    <footer class="colophon">
+      <div class="colophon-inner">
+        Designed &amp; Crafted by <strong>Juno</strong> · &copy; 2026 Juno · Multi-Site Session Keep-Alive
+      </div>
+    </footer>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>

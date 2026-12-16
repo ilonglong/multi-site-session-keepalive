@@ -1,0 +1,1807 @@
+const ALARM_NAME = 'kd_keepalive_tick';
+const DYNAMIC_CS_ID = 'kd-extra-domains-cs';
+const MAX_LOGS_PER_SITE = 500;
+const MAX_SYSTEM_LOGS = 200;
+const MAX_CANDIDATES_PER_SITE = 35;
+
+const DEFAULT_GLOBAL = {
+  autoProtectDiscard: true,
+  notifyOnSuccess: true,
+  notifyOnExpired: true,
+  logRetentionDays: 7,
+  retryMin: 2,
+  maxFailures: 3,
+  longRetryMin: 10,
+  timeoutSec: 15,
+  expiredKeywords: '会话已超时,会话超时,登录已失效,请重新登录,账号已在其他地方登录,KdSessionExpired,SessionTimeout,NotLogin'
+};
+
+const DEFAULT_SITES = [
+  {
+    id: 'site_kingdee_prod',
+    name: '示例站点（金蝶云星空）',
+    enabled: true,
+    domain: 'example.kdgalaxy.com',
+    endpointPath: '/k3cloud/html5/index.aspx',
+    method: 'GET',
+    contentType: 'application/json; charset=UTF-8',
+    postBody: '{}',
+    customHeaders: '',
+    idleMin: 8,
+    intervalMin: 10,
+    pokeFrontend: true,
+    autoSyncToken: true,
+    notifyMode: 'inherit',
+    expiredKeywords: ''
+  }
+];
+
+const STATIC_EXT_RE = /\.(js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|map|mp3|mp4|pdf|zip)(\?|$)/i;
+const RISKY_RE = /(save|submit|audit|unaudit|unsubmit|delete|remove|update|insert|cancel|logout|logoff|signout|exit|commit|approve|reject|push|draft|write|create|modify|forbid|enable|disable|batch|execute|import|export)/i;
+const READONLY_HINT_RE = /(get|query|list|check|heartbeat|ping|keepalive|message|notice|unread|user|info|status|context|poll|count|menu|org|session|time|version|profile|avatar|remind|notify|online)/i;
+const TOKEN_KEY_RE = /(token|session|kdservice|ticket|csrf|xsrf|auth|pageid|contextid|sid|jwt|access_?key|secret|sign|nonce)/i;
+
+const IGNORED_HEADERS = new Set([
+  'accept', 'accept-encoding', 'accept-language', 'cache-control', 'connection',
+  'content-length', 'content-type', 'cookie', 'dnt', 'host', 'origin', 'pragma',
+  'priority', 'referer', 'user-agent', 'x-requested-with'
+]);
+
+let runningLock = false;
+let cacheHydrated = false;
+let cachedSnifferUntil = 0;
+let cachedSnifferSiteId = '';
+let cachedSites = [...DEFAULT_SITES];
+let cachedNeedSyncUntilBySite = {};
+const pendingRequests = new Map();
+const lastStorageSyncCheckBySite = new Map();
+
+// ---------- 规范化与匹配工具 ----------
+function normalizeDomain(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+}
+
+function normalizeSite(raw, fallbackIdx = 0) {
+  const domain = normalizeDomain(raw.domain || '');
+  const validNotifyModes = new Set(['inherit', 'all', 'expired_only', 'silent']);
+  const notifyMode = validNotifyModes.has(raw.notifyMode) ? raw.notifyMode : 'inherit';
+  return {
+    id: String(raw.id || `site_${Date.now()}_${fallbackIdx}`),
+    name: String(raw.name || domain || `网站 ${fallbackIdx + 1}`).trim(),
+    enabled: raw.enabled !== false,
+    domain,
+    endpointPath: String(raw.endpointPath || '/').trim() || '/',
+    method: String(raw.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+    contentType: String(raw.contentType || 'application/json; charset=UTF-8').trim() || 'application/json; charset=UTF-8',
+    postBody: raw.postBody !== undefined ? String(raw.postBody) : '{}',
+    customHeaders: String(raw.customHeaders || '').trim(),
+    idleMin: Math.max(1, Math.min(120, Number(raw.idleMin) || 8)),
+    intervalMin: Math.max(1, Math.min(120, Number(raw.intervalMin) || 10)),
+    pokeFrontend: raw.pokeFrontend !== false,
+    autoSyncToken: raw.autoSyncToken !== false,
+    notifyMode,
+    expiredKeywords: String(raw.expiredKeywords || '').trim()
+  };
+}
+
+function shouldNotifySuccess(site, globalConfig) {
+  const mode = site && site.notifyMode ? site.notifyMode : 'inherit';
+  if (mode === 'all') return true;
+  if (mode === 'expired_only' || mode === 'silent') return false;
+  return globalConfig.notifyOnSuccess !== false;
+}
+
+function shouldNotifyExpired(site, globalConfig) {
+  const mode = site && site.notifyMode ? site.notifyMode : 'inherit';
+  if (mode === 'all' || mode === 'expired_only') return true;
+  if (mode === 'silent') return false;
+  return globalConfig.notifyOnExpired !== false;
+}
+
+function mergeExpiredKeywords(globalKw, siteKw) {
+  const parts = [];
+  if (globalKw) parts.push(String(globalKw));
+  if (siteKw) parts.push(String(siteKw));
+  return parts.join(',');
+}
+
+function getSitePathname(endpointPath) {
+  try {
+    return new URL(endpointPath || '/', 'https://placeholder.local').pathname;
+  } catch {
+    return String(endpointPath || '/').split('?')[0];
+  }
+}
+
+function matchSiteDomain(urlObj, patternRaw) {
+  const p = normalizeDomain(patternRaw);
+  if (!p || !urlObj) return false;
+  if (p.includes(':')) {
+    return urlObj.host.toLowerCase() === p;
+  }
+  const h = urlObj.hostname.toLowerCase();
+  if (p.startsWith('*.')) {
+    const base = p.slice(2);
+    return h === base || h.endsWith('.' + base);
+  }
+  return h === p;
+}
+
+function findMatchingSite(urlObj, sites) {
+  if (!urlObj || !Array.isArray(sites)) return null;
+  let wildcardMatch = null;
+  for (const site of sites) {
+    if (!site.domain) continue;
+    if (!matchSiteDomain(urlObj, site.domain)) continue;
+    if (!site.domain.startsWith('*.')) {
+      return site;
+    }
+    if (!wildcardMatch) wildcardMatch = site;
+  }
+  return wildcardMatch;
+}
+
+function isBuiltinKdDomain(domain) {
+  const d = normalizeDomain(domain).replace(/:\d+$/, '');
+  return d === '*.kdgalaxy.com' || d.endsWith('.kdgalaxy.com');
+}
+
+function domainToOriginPatterns(domain) {
+  const hostOnly = normalizeDomain(domain).replace(/:\d+$/, '');
+  if (!hostOnly) return [];
+  return [`https://${hostOnly}/*`, `http://${hostOnly}/*`];
+}
+
+// ---------- 日志按天过期自动清理 ----------
+function pruneExpiredLogs(state, retentionDays) {
+  const days = Math.max(1, Math.min(365, Number(retentionDays) || 7));
+  const cutoff = Date.now() - days * 86_400_000;
+  let removed = 0;
+
+  if (state.logsBySite && typeof state.logsBySite === 'object') {
+    for (const siteId of Object.keys(state.logsBySite)) {
+      const list = state.logsBySite[siteId];
+      if (!Array.isArray(list)) continue;
+      const kept = list.filter((item) => (Number(item && item.ts) || 0) >= cutoff);
+      removed += list.length - kept.length;
+      state.logsBySite[siteId] = kept;
+    }
+  }
+
+  if (Array.isArray(state.systemLogs)) {
+    const keptSys = state.systemLogs.filter((item) => (Number(item && item.ts) || 0) >= cutoff);
+    removed += state.systemLogs.length - keptSys.length;
+    state.systemLogs = keptSys;
+  }
+  return removed;
+}
+
+// ---------- 存储读写与迁移 ----------
+async function loadData() {
+  const res = await chrome.storage.local.get(['globalConfig', 'sites', 'state', 'sniffer', 'config']);
+
+  let globalConfig;
+  let sites;
+  let needPersistMigration = false;
+
+  if (Array.isArray(res.sites) && res.globalConfig) {
+    globalConfig = { ...DEFAULT_GLOBAL, ...res.globalConfig };
+    sites = res.sites.map((s, i) => normalizeSite(s, i));
+  } else if (res.config) {
+    const old = res.config;
+    globalConfig = {
+      ...DEFAULT_GLOBAL,
+      enabled: old.enabled !== false,
+      autoProtectDiscard: old.autoProtectDiscard !== false,
+      notifyOnSuccess: true,
+      notifyOnExpired: old.notifyOnExpired !== false,
+      logRetentionDays: 7,
+      retryMin: Number(old.retryMin) || 2,
+      maxFailures: Number(old.maxFailures) || 3,
+      longRetryMin: Number(old.longRetryMin) || 10,
+      timeoutSec: Number(old.timeoutSec) || 15,
+      expiredKeywords: old.expiredKeywords || DEFAULT_GLOBAL.expiredKeywords
+    };
+    const oldDomains = Array.isArray(old.domains) && old.domains.length > 0 ? old.domains : ['example.kdgalaxy.com'];
+    sites = oldDomains.map((d, i) => normalizeSite({
+      id: i === 0 ? 'site_kingdee_prod' : `site_migrated_${i}`,
+      name: d === '*.kdgalaxy.com' ? '金蝶其他环境' : d,
+      enabled: true,
+      domain: d,
+      endpointPath: old.endpointPath || '/k3cloud/html5/index.aspx',
+      method: old.method || 'GET',
+      contentType: old.contentType || 'application/json; charset=UTF-8',
+      postBody: old.postBody ?? '{}',
+      customHeaders: old.customHeaders || '',
+      idleMin: Number(old.idleMin) || 8,
+      intervalMin: Number(old.intervalMin) || 10,
+      pokeFrontend: old.pokeFrontend !== false,
+      autoSyncToken: true
+    }, i));
+    needPersistMigration = true;
+  } else {
+    globalConfig = { ...DEFAULT_GLOBAL };
+    sites = DEFAULT_SITES.map((s, i) => normalizeSite(s, i));
+    needPersistMigration = true;
+  }
+
+  const rawState = res.state || {};
+  const todayStr = (() => {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  })();
+  const rawDaily = rawState.dailyStats || {};
+  const dailyStats = rawDaily.date === todayStr
+    ? { date: todayStr, success: Number(rawDaily.success) || 0, fail: Number(rawDaily.fail) || 0 }
+    : { date: todayStr, success: 0, fail: 0 };
+
+  const rawDailyBySite = rawState.dailyStatsBySite || {};
+  const dailyStatsBySite = {};
+  for (const [sid, val] of Object.entries(rawDailyBySite)) {
+    if (val && val.date === todayStr) {
+      dailyStatsBySite[sid] = {
+        date: todayStr,
+        success: Number(val.success) || 0,
+        fail: Number(val.fail) || 0,
+        lastLatencyMs: Number(val.lastLatencyMs) || 0
+      };
+    }
+  }
+
+  const state = {
+    lastActivityBySite: rawState.lastActivityBySite || {},
+    lastSuccessBySite: rawState.lastSuccessBySite || {},
+    lastAttemptBySite: rawState.lastAttemptBySite || {},
+    failuresBySite: rawState.failuresBySite || {},
+    expiredBySite: rawState.expiredBySite || {},
+    lastSkipKeyBySite: rawState.lastSkipKeyBySite || {},
+    needTokenSyncBySite: rawState.needTokenSyncBySite || {},
+    lastTokenSyncAtBySite: rawState.lastTokenSyncAtBySite || {},
+    logsBySite: rawState.logsBySite || {},
+    systemLogs: Array.isArray(rawState.systemLogs) ? rawState.systemLogs : [],
+    dailyStats,
+    dailyStatsBySite,
+    recentPulsesBySite: rawState.recentPulsesBySite || {},
+    lastTickAt: Number(rawState.lastTickAt) || 0
+  };
+
+  const rawSniffer = res.sniffer || {};
+  const sniffer = {
+    activeUntil: Number(rawSniffer.activeUntil) || 0,
+    targetSiteId: String(rawSniffer.targetSiteId || (sites[0] ? sites[0].id : '')),
+    candidatesBySite: rawSniffer.candidatesBySite || {}
+  };
+
+  if (needPersistMigration) {
+    await chrome.storage.local.set({ globalConfig, sites, state, sniffer });
+  }
+
+  cachedSites = sites;
+  cachedSnifferUntil = sniffer.activeUntil;
+  cachedSnifferSiteId = sniffer.targetSiteId;
+  cachedNeedSyncUntilBySite = state.needTokenSyncBySite;
+  cacheHydrated = true;
+
+  return { globalConfig, sites, state, sniffer };
+}
+
+const initPromise = loadData();
+
+async function saveState(state) {
+  cachedNeedSyncUntilBySite = state.needTokenSyncBySite || {};
+  await chrome.storage.local.set({ state });
+}
+
+async function saveGlobalConfig(globalConfig) {
+  await chrome.storage.local.set({ globalConfig });
+}
+
+async function saveSites(sites) {
+  cachedSites = sites;
+  await chrome.storage.local.set({ sites });
+}
+
+async function saveSniffer(sniffer) {
+  cachedSnifferUntil = Number(sniffer.activeUntil) || 0;
+  cachedSnifferSiteId = String(sniffer.targetSiteId || '');
+  await chrome.storage.local.set({ sniffer });
+}
+
+// ---------- 通用工具 ----------
+function formatTime(ts = Date.now()) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function safeHost(urlStr) {
+  try {
+    return new URL(urlStr).host;
+  } catch {
+    return urlStr || 'SYSTEM';
+  }
+}
+
+function appendSiteLog(state, siteId, level, hostOrOrigin, message) {
+  if (!state.logsBySite[siteId]) {
+    state.logsBySite[siteId] = [];
+  }
+  state.logsBySite[siteId].unshift({
+    ts: Date.now(),
+    time: formatTime(),
+    level,
+    host: hostOrOrigin ? safeHost(hostOrOrigin) : '',
+    message
+  });
+  if (state.logsBySite[siteId].length > MAX_LOGS_PER_SITE) {
+    state.logsBySite[siteId].length = MAX_LOGS_PER_SITE;
+  }
+}
+
+function appendSystemLog(state, level, message) {
+  state.systemLogs.unshift({
+    ts: Date.now(),
+    time: formatTime(),
+    level,
+    host: 'SYSTEM',
+    message
+  });
+  if (state.systemLogs.length > MAX_SYSTEM_LOGS) {
+    state.systemLogs.length = MAX_SYSTEM_LOGS;
+  }
+}
+
+function parseCustomHeaders(rawText) {
+  if (!rawText || !rawText.trim()) return {};
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const out = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k && v !== undefined && v !== null) {
+          out[String(k)] = String(v);
+        }
+      }
+      return out;
+    }
+  } catch {
+    // 忽略非法 JSON
+  }
+  return {};
+}
+
+async function updateBadge(text, color) {
+  try {
+    await chrome.action.setBadgeText({ text });
+    if (color) {
+      await chrome.action.setBadgeBackgroundColor({ color });
+    }
+  } catch {
+    // ignore
+  }
+}
+
+// ---------- Token 自动解析与替换引擎 ----------
+function extractTokenMapFromBody(bodyStr) {
+  const map = {};
+  const trimmed = String(bodyStr || '').trim();
+  if (!trimmed) return map;
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const walk = (node) => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+          for (const item of node) walk(item);
+          return;
+        }
+        for (const [k, v] of Object.entries(node)) {
+          if (typeof v === 'string' && TOKEN_KEY_RE.test(k) && v.trim().length >= 4) {
+            map[k.toLowerCase()] = v.trim();
+          } else if (v && typeof v === 'object') {
+            walk(v);
+          }
+        }
+      };
+      walk(parsed);
+      return map;
+    } catch {
+      // fallback below
+    }
+  }
+
+  if (trimmed.includes('=')) {
+    try {
+      const params = new URLSearchParams(trimmed);
+      for (const [k, v] of params.entries()) {
+        if (TOKEN_KEY_RE.test(k) && v.trim().length >= 4) {
+          map[k.toLowerCase()] = v.trim();
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return map;
+}
+
+function replaceTokenValuesInBody(bodyStr, updatesByLowerKey) {
+  const trimmed = String(bodyStr || '').trim();
+  if (!trimmed || !updatesByLowerKey || Object.keys(updatesByLowerKey).length === 0) {
+    return { changed: false, newBody: bodyStr, updatedKeys: [] };
+  }
+
+  const updatedKeys = [];
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const walk = (node) => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+          for (const item of node) walk(item);
+          return;
+        }
+        for (const [k, v] of Object.entries(node)) {
+          const lk = k.toLowerCase();
+          if (typeof v === 'string' && updatesByLowerKey[lk] && updatesByLowerKey[lk] !== v) {
+            node[k] = updatesByLowerKey[lk];
+            updatedKeys.push(k);
+          } else if (v && typeof v === 'object') {
+            walk(v);
+          }
+        }
+      };
+      walk(parsed);
+      if (updatedKeys.length > 0) {
+        return { changed: true, newBody: JSON.stringify(parsed), updatedKeys };
+      }
+      return { changed: false, newBody: bodyStr, updatedKeys: [] };
+    } catch {
+      // fall through
+    }
+  }
+
+  if (trimmed.includes('=')) {
+    try {
+      const params = new URLSearchParams(trimmed);
+      for (const [k, v] of Array.from(params.entries())) {
+        const lk = k.toLowerCase();
+        if (updatesByLowerKey[lk] && updatesByLowerKey[lk] !== v) {
+          params.set(k, updatesByLowerKey[lk]);
+          updatedKeys.push(k);
+        }
+      }
+      if (updatedKeys.length > 0) {
+        return { changed: true, newBody: params.toString(), updatedKeys };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { changed: false, newBody: bodyStr, updatedKeys: [] };
+}
+
+function replaceTokenValuesInHeaders(customHeadersStr, updatesByLowerKey) {
+  const current = parseCustomHeaders(customHeadersStr);
+  const updatedKeys = [];
+  for (const [k, oldVal] of Object.entries(current)) {
+    const lk = k.toLowerCase();
+    let nextVal = updatesByLowerKey[lk];
+    if (!nextVal) continue;
+    // 如果原头带 Bearer 前缀而新提取值不带，自动保留 Bearer 前缀
+    if (/^bearer\s+/i.test(oldVal) && !/^bearer\s+/i.test(nextVal)) {
+      nextVal = `Bearer ${nextVal}`;
+    }
+    if (nextVal !== oldVal) {
+      current[k] = nextVal;
+      updatedKeys.push(k);
+    }
+  }
+  if (updatedKeys.length > 0) {
+    return { changed: true, newHeaders: JSON.stringify(current), updatedKeys };
+  }
+  return { changed: false, newHeaders: customHeadersStr, updatedKeys: [] };
+}
+
+function collectSiteTrackedTokenKeys(site) {
+  const keySet = new Set();
+  const bodyTokens = extractTokenMapFromBody(site.postBody);
+  for (const k of Object.keys(bodyTokens)) keySet.add(k);
+
+  const hdrs = parseCustomHeaders(site.customHeaders);
+  for (const k of Object.keys(hdrs)) {
+    if (TOKEN_KEY_RE.test(k)) keySet.add(k.toLowerCase());
+  }
+
+  try {
+    const u = new URL(site.endpointPath || '/', 'https://placeholder.local');
+    for (const [k] of u.searchParams.entries()) {
+      if (TOKEN_KEY_RE.test(k)) keySet.add(k.toLowerCase());
+    }
+  } catch {
+    // ignore
+  }
+  return Array.from(keySet);
+}
+
+function replaceTokenValuesInPath(endpointPath, updatesByLowerKey) {
+  try {
+    const u = new URL(endpointPath || '/', 'https://placeholder.local');
+    const updatedKeys = [];
+    for (const [k, v] of Array.from(u.searchParams.entries())) {
+      const lk = k.toLowerCase();
+      if (updatesByLowerKey[lk] && updatesByLowerKey[lk] !== v) {
+        u.searchParams.set(k, updatesByLowerKey[lk]);
+        updatedKeys.push(k);
+      }
+    }
+    if (updatedKeys.length > 0) {
+      return { changed: true, newPath: u.pathname + u.search, updatedKeys };
+    }
+  } catch {
+    // ignore
+  }
+  return { changed: false, newPath: endpointPath, updatedKeys: [] };
+}
+
+// 校验新提取的 Token：实测保活接口返回 200 且未失效后才自动覆盖保存
+async function applyVerifiedTokenUpdates(siteId, origin, updatesByLowerKey, sourceLabel) {
+  const { globalConfig, sites, state } = await loadData();
+  const idx = sites.findIndex((s) => s.id === siteId);
+  if (idx < 0) return false;
+  const site = sites[idx];
+  if (!site.autoSyncToken) return false;
+
+  const bodyRes = replaceTokenValuesInBody(site.postBody, updatesByLowerKey);
+  const hdrRes = replaceTokenValuesInHeaders(site.customHeaders, updatesByLowerKey);
+  const pathRes = replaceTokenValuesInPath(site.endpointPath, updatesByLowerKey);
+
+  if (!bodyRes.changed && !hdrRes.changed && !pathRes.changed) {
+    return false;
+  }
+
+  const candidateSite = {
+    ...site,
+    endpointPath: pathRes.newPath,
+    postBody: bodyRes.newBody,
+    customHeaders: hdrRes.newHeaders
+  };
+
+  try {
+    const mergedKw = mergeExpiredKeywords(globalConfig.expiredKeywords, candidateSite.expiredKeywords);
+    const testRes = await executeRequest(origin, candidateSite, globalConfig.timeoutSec, mergedKw);
+    if (!testRes.ok || testRes.expiredReason) {
+      return false;
+    }
+
+    sites[idx] = candidateSite;
+    state.expiredBySite[siteId] = false;
+    state.failuresBySite[siteId] = 0;
+    state.needTokenSyncBySite[siteId] = 0;
+    state.lastTokenSyncAtBySite[siteId] = Date.now();
+    state.lastSuccessBySite[siteId] = Date.now();
+    state.dailyStats.success += 1;
+    recordSitePulse(state, siteId, { ok: true, expired: false, ms: testRes.elapsed || 0 });
+    if (shouldNotifySuccess(candidateSite, globalConfig)) {
+      await notifyKeepAliveSuccess(candidateSite, origin, testRes, state);
+    }
+
+    const allKeys = [...bodyRes.updatedKeys, ...hdrRes.updatedKeys, ...pathRes.updatedKeys];
+    appendSiteLog(
+      state,
+      siteId,
+      'SUCCESS',
+      origin,
+      `已自动抓取最新 Token 并刷新配置（来源：${sourceLabel}，更新字段：${allKeys.join(', ')}，HTTP ${testRes.status} 校验通过）`
+    );
+
+    await saveSites(sites);
+    await saveState(state);
+    const anyOn = sites.some((s) => s.enabled);
+    await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function trySyncFromTabStorage(site, tabId, origin, sourceLabel) {
+  if (!site || !site.autoSyncToken || !tabId) return false;
+  const trackedKeys = collectSiteTrackedTokenKeys(site);
+  if (trackedKeys.length === 0) return false;
+
+  try {
+    const resp = await chrome.tabs.sendMessage(tabId, {
+      type: 'EXTRACT_STORAGE_TOKENS',
+      keys: trackedKeys
+    });
+    if (!resp || !resp.ok || !resp.found || Object.keys(resp.found).length === 0) {
+      return false;
+    }
+    return await applyVerifiedTokenUpdates(site.id, origin, resp.found, sourceLabel);
+  } catch {
+    return false;
+  }
+}
+
+// ---------- 站点脉搏与今日统计记录 ----------
+function recordSitePulse(state, siteId, { ok, expired = false, ms = 0 }) {
+  const todayStr = (() => {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  })();
+  if (!state.dailyStatsBySite[siteId] || state.dailyStatsBySite[siteId].date !== todayStr) {
+    state.dailyStatsBySite[siteId] = { date: todayStr, success: 0, fail: 0, lastLatencyMs: 0 };
+  }
+  const s = state.dailyStatsBySite[siteId];
+  if (ok) {
+    s.success += 1;
+    if (ms > 0) s.lastLatencyMs = ms;
+  } else {
+    s.fail += 1;
+  }
+
+  if (!Array.isArray(state.recentPulsesBySite[siteId])) {
+    state.recentPulsesBySite[siteId] = [];
+  }
+  state.recentPulsesBySite[siteId].push({
+    ts: Date.now(),
+    ok: !!ok,
+    expired: !!expired,
+    ms: Number(ms) || 0
+  });
+  if (state.recentPulsesBySite[siteId].length > 16) {
+    state.recentPulsesBySite[siteId] = state.recentPulsesBySite[siteId].slice(-16);
+  }
+}
+
+// ---------- 桌面通知（带权限诊断与错误回报） ----------
+function getNotificationPermissionLevel() {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.notifications || !chrome.notifications.getPermissionLevel) {
+        resolve('unknown');
+        return;
+      }
+      chrome.notifications.getPermissionLevel((level) => {
+        resolve(level || 'unknown');
+      });
+    } catch {
+      resolve('unknown');
+    }
+  });
+}
+
+function createDesktopNotification(nid, options) {
+  return new Promise((resolve) => {
+    try {
+      chrome.notifications.create(nid, options, (createdId) => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          resolve({ ok: false, error: err.message || String(err) });
+        } else {
+          resolve({ ok: true, id: createdId || nid });
+        }
+      });
+    } catch (e) {
+      resolve({ ok: false, error: e && e.message ? e.message : String(e) });
+    }
+  });
+}
+
+async function notifyKeepAliveSuccess(site, origin, result, state) {
+  const host = safeHost(origin);
+  const nid = `kd--ok--${site.id}--${Date.now()}`;
+  const res = await createDesktopNotification(nid, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+    title: `✅ ${site.name} 保活成功`,
+    message: `${host} 会话已续期（${result.method} HTTP ${result.status}，耗时 ${result.elapsed}ms，${formatTime()}）`,
+    priority: 1,
+    silent: false
+  });
+  if (!res.ok && state) {
+    appendSystemLog(state, 'WARN', `桌面通知发送失败（${site.name}）：${res.error}`);
+  }
+  return res;
+}
+
+async function notifySessionExpired(site, origin, reason, state) {
+  const host = safeHost(origin);
+  const nid = `kd--exp--${site.id}--${Date.now()}`;
+  const res = await createDesktopNotification(nid, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+    title: `⚠️ ${site.name} 会话已失效`,
+    message: `${host}：${reason}。重新登录后将自动抓取新 Token 并恢复保活。`,
+    priority: 2,
+    silent: false
+  });
+  if (!res.ok && state) {
+    appendSystemLog(state, 'WARN', `失效桌面通知发送失败（${site.name}）：${res.error}`);
+  }
+  return res;
+}
+
+chrome.notifications.onClicked.addListener(async (notificationId) => {
+  try {
+    const parts = String(notificationId || '').split('--');
+    if (parts.length < 3 || parts[0] !== 'kd') return;
+    const siteId = parts[2];
+    const { sites } = await loadData();
+    const site = sites.find((s) => s.id === siteId);
+    if (!site) return;
+
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+      let u;
+      try { u = new URL(tab.url); } catch { continue; }
+      if (matchSiteDomain(u, site.domain) && tab.id) {
+        if (tab.windowId !== undefined) {
+          await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+        }
+        await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+        break;
+      }
+    }
+    chrome.notifications.clear(notificationId).catch(() => {});
+  } catch {
+    // ignore
+  }
+});
+
+async function injectContentScriptToMatchingTabs(site) {
+  if (!site || !site.domain) return;
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.id || !tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+      let u;
+      try { u = new URL(tab.url); } catch { continue; }
+      if (!matchSiteDomain(u, site.domain)) continue;
+      chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['content.js']
+      }).catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function ensureAlarm() {
+  const existing = await chrome.alarms.get(ALARM_NAME);
+  if (!existing) {
+    chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+  }
+}
+
+async function syncDynamicContentScripts(sites) {
+  try {
+    await chrome.scripting.unregisterContentScripts({ ids: [DYNAMIC_CS_ID] }).catch(() => {});
+    const patternSet = new Set();
+    for (const site of sites || []) {
+      if (!site.domain || isBuiltinKdDomain(site.domain)) continue;
+      for (const pat of domainToOriginPatterns(site.domain)) {
+        const granted = await chrome.permissions.contains({ origins: [pat] }).catch(() => false);
+        if (granted) patternSet.add(pat);
+      }
+    }
+    const matches = Array.from(patternSet);
+    if (matches.length > 0) {
+      await chrome.scripting.registerContentScripts([
+        {
+          id: DYNAMIC_CS_ID,
+          matches,
+          js: ['content.js'],
+          runAt: 'document_idle'
+        }
+      ]);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function findTabsBySite(sites, autoProtectDiscard = true) {
+  const allTabs = await chrome.tabs.query({});
+  const bySiteId = new Map();
+
+  for (const tab of allTabs) {
+    if (!tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+    let u;
+    try {
+      u = new URL(tab.url);
+    } catch {
+      continue;
+    }
+    const site = findMatchingSite(u, sites);
+    if (!site) continue;
+
+    if (autoProtectDiscard && site.enabled && tab.id && tab.autoDiscardable !== false) {
+      chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+    }
+
+    if (!bySiteId.has(site.id)) {
+      bySiteId.set(site.id, { site, tabs: [], origins: new Set() });
+    }
+    const entry = bySiteId.get(site.id);
+    entry.tabs.push(tab);
+    entry.origins.add(u.origin);
+  }
+  return bySiteId;
+}
+
+// ---------- 判定响应是否已失效 ----------
+function detectSessionExpired(res, bodyText, requestedUrl, expiredKeywordsStr) {
+  if (res.status === 401 || res.status === 403) {
+    return `HTTP ${res.status} 未授权`;
+  }
+  if (res.redirected && /login|signin|sso|passport|auth/i.test(res.url) && res.url !== requestedUrl) {
+    return `已重定向至登录页 (${safeHost(res.url)})`;
+  }
+  const snippet = (bodyText || '').slice(0, 6144);
+  if (/<title>[^<]*(登录|Login)[^<]*<\/title>/i.test(snippet)) {
+    return '响应页面为登录页';
+  }
+  const keywords = String(expiredKeywordsStr || DEFAULT_GLOBAL.expiredKeywords)
+    .split(/[,，\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const kw of keywords) {
+    if (snippet.includes(kw)) {
+      return `响应命中失效关键字「${kw}」`;
+    }
+  }
+  return null;
+}
+
+// ---------- 执行单次只读请求 ----------
+async function executeRequest(origin, siteCfg, timeoutSec, expiredKeywordsStr) {
+  let targetUrl;
+  try {
+    targetUrl = new URL(siteCfg.endpointPath || '/', origin).toString();
+  } catch {
+    throw new Error(`保活路径格式无效: ${siteCfg.endpointPath}`);
+  }
+
+  const method = (siteCfg.method || 'GET').toUpperCase();
+  const headers = {
+    'X-Requested-With': 'XMLHttpRequest',
+    ...parseCustomHeaders(siteCfg.customHeaders)
+  };
+  const fetchOpts = {
+    method,
+    credentials: 'include',
+    cache: 'no-store',
+    redirect: 'follow',
+    headers
+  };
+
+  if (method === 'POST') {
+    if (!headers['Content-Type'] && !headers['content-type']) {
+      headers['Content-Type'] = siteCfg.contentType || 'application/json; charset=UTF-8';
+    }
+    fetchOpts.body = siteCfg.postBody ?? '{}';
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), (timeoutSec || 15) * 1000);
+  fetchOpts.signal = controller.signal;
+
+  const started = Date.now();
+  try {
+    const res = await fetch(targetUrl, fetchOpts);
+    const elapsed = Date.now() - started;
+    const text = await res.text();
+    clearTimeout(timer);
+
+    const expiredReason = detectSessionExpired(res, text, targetUrl, expiredKeywordsStr);
+    return {
+      targetUrl,
+      method,
+      status: res.status,
+      ok: res.ok,
+      redirected: res.redirected,
+      finalUrl: res.url,
+      elapsed,
+      expiredReason,
+      preview: text.replace(/\s+/g, ' ').trim().slice(0, 320)
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    if (err && err.name === 'AbortError') {
+      throw new Error(`请求超时 (>${timeoutSec || 15}s)`);
+    }
+    throw err;
+  }
+}
+
+// ---------- 执行单站点保活 ----------
+async function pingSite(site, tabs, originsSet, globalConfig, state, isManual) {
+  const siteId = site.id;
+  const primaryOrigin = Array.from(originsSet)[0];
+  const now = Date.now();
+  const lastAct = state.lastActivityBySite[siteId] || 0;
+  const lastOk = state.lastSuccessBySite[siteId] || 0;
+  const lastAttempt = state.lastAttemptBySite[siteId] || 0;
+  const failures = state.failuresBySite[siteId] || 0;
+  const wasExpired = !!state.expiredBySite[siteId];
+
+  if (!isManual) {
+    if (!site.enabled) return 'DISABLED';
+
+    if (wasExpired) {
+      if (lastAct > lastAttempt) {
+        state.expiredBySite[siteId] = false;
+      } else {
+        const key = 'EXPIRED_HOLD';
+        if (state.lastSkipKeyBySite[siteId] !== key) {
+          appendSiteLog(state, siteId, 'WARN', primaryOrigin, '会话已标记失效，等待重新登录后自动同步新 Token 并恢复。');
+          state.lastSkipKeyBySite[siteId] = key;
+        }
+        return 'EXPIRED';
+      }
+    }
+
+    if (lastAct > 0 && now - lastAct < site.idleMin * 60_000) {
+      const key = 'USER_ACTIVE';
+      if (state.lastSkipKeyBySite[siteId] !== key) {
+        appendSiteLog(state, siteId, 'INFO', primaryOrigin, `近期有真实操作（闲置 < ${site.idleMin} 分钟），跳过本次保活。`);
+        state.lastSkipKeyBySite[siteId] = key;
+      }
+      return 'SKIP';
+    }
+
+    if (failures === 0 && lastOk > 0 && now - lastOk < site.intervalMin * 60_000) {
+      return 'WAIT';
+    }
+
+    if (failures > 0) {
+      const waitMin = failures >= globalConfig.maxFailures ? globalConfig.longRetryMin : globalConfig.retryMin;
+      if (now - lastAttempt < waitMin * 60_000) {
+        return 'BACKOFF';
+      }
+    }
+  }
+
+  state.lastSkipKeyBySite[siteId] = '';
+  state.lastAttemptBySite[siteId] = now;
+
+  let allOk = true;
+  let anyExpired = false;
+  let lastSuccessResult = null;
+  let lastSuccessOrigin = primaryOrigin;
+
+  for (const origin of originsSet) {
+    try {
+      const mergedKw = mergeExpiredKeywords(globalConfig.expiredKeywords, site.expiredKeywords);
+      const result = await executeRequest(origin, site, globalConfig.timeoutSec, mergedKw);
+
+      if (result.expiredReason) {
+        // 鉴权失败：若开启自动同步 Token，先尝试立刻从打开页签的本地存储自愈一次
+        if (site.autoSyncToken) {
+          state.needTokenSyncBySite[siteId] = Date.now() + 30 * 60_000;
+          const activeTab = tabs.find((t) => t.id && !t.discarded);
+          if (activeTab && activeTab.id) {
+            const healed = await trySyncFromTabStorage(site, activeTab.id, origin, '鉴权失败自动自愈');
+            if (healed) {
+              return 'SUCCESS';
+            }
+          }
+        }
+
+        anyExpired = true;
+        allOk = false;
+        state.expiredBySite[siteId] = true;
+        state.failuresBySite[siteId] = failures + 1;
+        appendSiteLog(
+          state,
+          siteId,
+          'ERROR',
+          origin,
+          `疑似会话/Token 已失效：${result.expiredReason}（耗时 ${result.elapsed}ms）${site.autoSyncToken ? '，已开启自动抓取新 Token 监听。' : ''}`
+        );
+        if (shouldNotifyExpired(site, globalConfig) && !wasExpired) {
+          await notifySessionExpired(site, origin, result.expiredReason, state);
+        }
+        continue;
+      }
+
+      if (!result.ok) {
+        allOk = false;
+        state.failuresBySite[siteId] = failures + 1;
+        appendSiteLog(state, siteId, 'WARN', origin, `服务端异常响应 HTTP ${result.status}（耗时 ${result.elapsed}ms），将按退避策略重试。`);
+        continue;
+      }
+
+      lastSuccessResult = result;
+      lastSuccessOrigin = origin;
+      const hiddenCount = tabs.filter((t) => !t.active).length;
+      const modeTag = hiddenCount === tabs.length ? '全部在后台' : '含前台页签';
+      appendSiteLog(
+        state,
+        siteId,
+        'SUCCESS',
+        origin,
+        `${isManual ? '[手动] ' : ''}保活成功 (${result.method} HTTP ${result.status}, ${result.elapsed}ms, ${tabs.length}页签/${modeTag})`
+      );
+    } catch (err) {
+      allOk = false;
+      state.failuresBySite[siteId] = failures + 1;
+      appendSiteLog(state, siteId, 'WARN', origin, `保活请求失败：${err.message || String(err)}（连续第 ${state.failuresBySite[siteId]} 次）`);
+    }
+  }
+
+  if (anyExpired) {
+    state.dailyStats.fail += 1;
+    recordSitePulse(state, siteId, { ok: false, expired: true, ms: 0 });
+    return 'EXPIRED';
+  }
+  if (!allOk) {
+    state.dailyStats.fail += 1;
+    recordSitePulse(state, siteId, { ok: false, expired: false, ms: 0 });
+    return 'ERROR';
+  }
+
+  state.dailyStats.success += 1;
+  recordSitePulse(state, siteId, { ok: true, expired: false, ms: lastSuccessResult ? lastSuccessResult.elapsed : 0 });
+  state.failuresBySite[siteId] = 0;
+  state.expiredBySite[siteId] = false;
+  state.needTokenSyncBySite[siteId] = 0;
+  state.lastSuccessBySite[siteId] = Date.now();
+
+  if (shouldNotifySuccess(site, globalConfig) && lastSuccessResult) {
+    await notifyKeepAliveSuccess(site, lastSuccessOrigin, lastSuccessResult, state);
+  }
+
+  if (site.pokeFrontend) {
+    for (const tab of tabs) {
+      if (tab.id && !tab.discarded) {
+        chrome.tabs.sendMessage(tab.id, { type: 'POKE_FRONTEND' }).catch(() => {});
+      }
+    }
+  }
+  return 'SUCCESS';
+}
+
+// ---------- 主调度循环 ----------
+async function runCycle(isManual = false, onlySiteId = null) {
+  if (runningLock) return;
+  runningLock = true;
+
+  try {
+    const { globalConfig, sites, state, sniffer } = await loadData();
+    const now = Date.now();
+
+    // 自动按保留天数清理过期日志
+    pruneExpiredLogs(state, globalConfig.logRetentionDays);
+
+    if (!isManual) {
+      if (state.lastTickAt > 0) {
+        const gapSec = Math.round((now - state.lastTickAt) / 1000);
+        if (gapSec > 180) {
+          appendSystemLog(state, 'WARN', `检测到调度间隔异常 (${gapSec}秒)，可能刚从 macOS 系统休眠或浏览器重启恢复。`);
+        }
+      }
+      state.lastTickAt = now;
+    }
+
+    const sniffing = sniffer.activeUntil > now;
+    const anySiteEnabled = sites.some((s) => s.enabled);
+
+    if (!anySiteEnabled && !isManual) {
+      await updateBadge(sniffing ? 'SCAN' : 'OFF', sniffing ? '#2563eb' : '#6b7280');
+      await saveState(state);
+      return;
+    }
+
+    const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+
+    if (onlySiteId) {
+      const targetSite = sites.find((s) => s.id === onlySiteId);
+      const entry = bySiteId.get(onlySiteId);
+      if (!targetSite) {
+        appendSystemLog(state, 'WARN', '未找到指定的保活网站配置。');
+      } else if (!entry) {
+        appendSiteLog(state, targetSite.id, 'INFO', targetSite.domain, '当前未在浏览器中打开该网站标签页，无法执行手动保活。');
+      } else {
+        await pingSite(entry.site, entry.tabs, entry.origins, globalConfig, state, true);
+      }
+      await saveState(state);
+      return;
+    }
+
+    if (bySiteId.size === 0) {
+      await updateBadge(sniffing ? 'SCAN' : (anySiteEnabled ? '' : 'OFF'), sniffing ? '#2563eb' : '#6b7280');
+      if (isManual) {
+        appendSystemLog(state, 'INFO', '当前未检测到任何已打开的配置网站标签页。');
+      }
+      await saveState(state);
+      return;
+    }
+
+    let hasExpired = false;
+    let hasError = false;
+    for (const entry of bySiteId.values()) {
+      const result = await pingSite(entry.site, entry.tabs, entry.origins, globalConfig, state, isManual);
+      if (result === 'EXPIRED') hasExpired = true;
+      if (result === 'ERROR') hasError = true;
+    }
+
+    if (sniffing) {
+      await updateBadge('SCAN', '#2563eb');
+    } else if (hasExpired) {
+      await updateBadge('!', '#dc2626');
+    } else if (hasError) {
+      await updateBadge('ERR', '#d97706');
+    } else {
+      await updateBadge(anySiteEnabled ? 'ON' : 'OFF', anySiteEnabled ? '#16a34a' : '#6b7280');
+    }
+
+    await saveState(state);
+  } finally {
+    runningLock = false;
+  }
+}
+
+// ==========================================================
+// 按站点接口探测器 + 同接口/跨接口自动 Token 同步监听
+// ==========================================================
+function extractRequestBody(reqBody) {
+  if (!reqBody) return { body: '', contentTypeHint: '' };
+  if (Array.isArray(reqBody.raw) && reqBody.raw.length > 0) {
+    try {
+      const decoder = new TextDecoder('utf-8');
+      let text = '';
+      for (const chunk of reqBody.raw) {
+        if (chunk.bytes) {
+          text += decoder.decode(chunk.bytes, { stream: true });
+        }
+        if (text.length > 8192) break;
+      }
+      text += decoder.decode();
+      return { body: text.slice(0, 8192), contentTypeHint: 'application/json; charset=UTF-8' };
+    } catch {
+      return { body: '', contentTypeHint: '' };
+    }
+  }
+  if (reqBody.formData) {
+    const params = new URLSearchParams();
+    for (const [k, arr] of Object.entries(reqBody.formData)) {
+      if (Array.isArray(arr)) {
+        for (const v of arr) params.append(k, String(v));
+      }
+    }
+    return {
+      body: params.toString().slice(0, 8192),
+      contentTypeHint: 'application/x-www-form-urlencoded; charset=UTF-8'
+    };
+  }
+  return { body: '', contentTypeHint: '' };
+}
+
+function classifyCandidate(pathWithQuery, method, body, statusCode) {
+  const combined = `${pathWithQuery} ${(body || '').slice(0, 500)}`;
+  if (RISKY_RE.test(combined)) {
+    return { level: 'risky', rank: 3, tag: '疑似写操作/退出，不推荐' };
+  }
+  if (statusCode === 200 && READONLY_HINT_RE.test(pathWithQuery)) {
+    return { level: 'recommended', rank: 1, tag: '推荐只读候选' };
+  }
+  if (statusCode === 200 && method === 'GET') {
+    return { level: 'recommended', rank: 1, tag: '推荐 GET 只读' };
+  }
+  if (statusCode === 200) {
+    return { level: 'neutral', rank: 2, tag: '普通 200 接口（请确认只读）' };
+  }
+  return { level: 'neutral', rank: 4, tag: `HTTP ${statusCode}` };
+}
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.tabId < 0) return;
+    if (STATIC_EXT_RE.test(details.url)) return;
+
+    let u;
+    try {
+      u = new URL(details.url);
+    } catch {
+      return;
+    }
+
+    const now = Date.now();
+    // 快路径：仅拦截已配置站点的请求（对其他所有网页零开销）
+    if (cacheHydrated) {
+      const matched = findMatchingSite(u, cachedSites);
+      if (!matched) return;
+
+      const isSniffingThis = cachedSnifferUntil > now && cachedSnifferSiteId === matched.id;
+      const isSamePath = matched.autoSyncToken &&
+        String(details.method || 'GET').toUpperCase() === matched.method &&
+        u.pathname === getSitePathname(matched.endpointPath);
+      const isNeedSync = matched.autoSyncToken && ((cachedNeedSyncUntilBySite[matched.id] || 0) > now);
+
+      if (!isSniffingThis && !isSamePath && !isNeedSync) return;
+    }
+
+    const extracted = extractRequestBody(details.requestBody);
+    const snapshot = {
+      requestId: details.requestId,
+      url: details.url,
+      origin: u.origin,
+      pathname: u.pathname,
+      pathWithQuery: u.pathname + u.search,
+      method: (details.method || 'GET').toUpperCase(),
+      body: extracted.body,
+      contentType: extracted.contentTypeHint,
+      capturedHeaders: {},
+      authHeader: '',
+      ts: now
+    };
+
+    pendingRequests.set(snapshot.requestId, snapshot);
+    if (pendingRequests.size > 150) {
+      const cutoff = now - 30_000;
+      for (const [k, v] of pendingRequests.entries()) {
+        if (v.ts < cutoff) pendingRequests.delete(k);
+      }
+    }
+  },
+  { urls: ['<all_urls>'], types: ['xmlhttprequest', 'other'] },
+  ['requestBody']
+);
+
+chrome.webRequest.onBeforeSendHeaders.addListener(
+  (details) => {
+    const item = pendingRequests.get(details.requestId);
+    if (!item || !Array.isArray(details.requestHeaders)) return;
+
+    for (const h of details.requestHeaders) {
+      if (!h.name || !h.value) continue;
+      const lower = h.name.toLowerCase();
+      if (lower === 'content-type') {
+        item.contentType = h.value;
+        continue;
+      }
+      if (lower === 'authorization') {
+        item.authHeader = h.value;
+        continue;
+      }
+      if (IGNORED_HEADERS.has(lower) || lower.startsWith('sec-')) {
+        continue;
+      }
+      item.capturedHeaders[h.name] = h.value;
+    }
+  },
+  { urls: ['<all_urls>'], types: ['xmlhttprequest', 'other'] },
+  ['requestHeaders']
+);
+
+chrome.webRequest.onCompleted.addListener(
+  (details) => {
+    const item = pendingRequests.get(details.requestId);
+    if (!item) return;
+    pendingRequests.delete(details.requestId);
+
+    (async () => {
+      if (!cacheHydrated) await initPromise;
+      const { globalConfig, sites, state, sniffer } = await loadData();
+      let u;
+      try { u = new URL(item.url); } catch { return; }
+
+      const matchedSite = findMatchingSite(u, sites);
+      if (!matchedSite) return;
+
+      const now = Date.now();
+      const statusOk = details.statusCode >= 200 && details.statusCode < 300;
+
+      // 1) 若正在探测该站点，记录候选接口
+      if (sniffer.activeUntil > now && sniffer.targetSiteId === matchedSite.id) {
+        const cls = classifyCandidate(item.pathWithQuery, item.method, item.body, details.statusCode);
+        const key = `${item.method} ${item.pathWithQuery}`;
+        if (!sniffer.candidatesBySite[matchedSite.id]) {
+          sniffer.candidatesBySite[matchedSite.id] = [];
+        }
+        const list = sniffer.candidatesBySite[matchedSite.id];
+        const existing = list.find((c) => c.key === key);
+
+        const mergedHeaders = { ...item.capturedHeaders };
+        if (item.authHeader) mergedHeaders.Authorization = item.authHeader;
+        const headersJson = Object.keys(mergedHeaders).length > 0 ? JSON.stringify(mergedHeaders) : '';
+
+        if (existing) {
+          existing.hits = (existing.hits || 1) + 1;
+          existing.lastSeen = now;
+          existing.statusCode = details.statusCode;
+          if (item.body) existing.body = item.body;
+          if (item.contentType) existing.contentType = item.contentType;
+          if (headersJson) existing.capturedHeaders = headersJson;
+          existing.level = cls.level;
+          existing.rank = cls.rank;
+          existing.tag = cls.tag;
+        } else {
+          list.push({
+            key,
+            siteId: matchedSite.id,
+            origin: item.origin,
+            pathWithQuery: item.pathWithQuery,
+            method: item.method,
+            contentType: item.contentType || 'application/json; charset=UTF-8',
+            body: item.body || '',
+            capturedHeaders: headersJson,
+            statusCode: details.statusCode,
+            hits: 1,
+            lastSeen: now,
+            level: cls.level,
+            rank: cls.rank,
+            tag: cls.tag
+          });
+        }
+        list.sort((a, b) => (a.rank - b.rank) || (b.hits - a.hits) || (b.lastSeen - a.lastSeen));
+        if (list.length > MAX_CANDIDATES_PER_SITE) list.length = MAX_CANDIDATES_PER_SITE;
+        await saveSniffer(sniffer);
+      }
+
+      // 2) 自动同步最新 Token 与请求体（仅采信 HTTP 2xx 成功请求，绝不用失败请求覆盖）
+      if (!matchedSite.autoSyncToken || !statusOk) return;
+
+      const isSameEndpoint = item.method === matchedSite.method &&
+        item.pathname === getSitePathname(matchedSite.endpointPath);
+
+      if (isSameEndpoint) {
+        const changes = [];
+        const updated = { ...matchedSite };
+
+        if (item.method === 'POST' && item.body && item.body !== matchedSite.postBody) {
+          updated.postBody = item.body;
+          if (item.contentType) updated.contentType = item.contentType;
+          changes.push('请求体');
+        }
+        if (item.pathWithQuery !== matchedSite.endpointPath) {
+          updated.endpointPath = item.pathWithQuery;
+          changes.push('查询参数');
+        }
+
+        // 同步已存在的自定义请求头及 Authorization
+        const oldHeaders = parseCustomHeaders(matchedSite.customHeaders);
+        const freshHeaders = { ...item.capturedHeaders };
+        if (item.authHeader) freshHeaders.Authorization = item.authHeader;
+
+        let hdrChanged = false;
+        const nextHeaders = { ...oldHeaders };
+        for (const [fk, fv] of Object.entries(freshHeaders)) {
+          const fl = fk.toLowerCase();
+          const oldKey = Object.keys(oldHeaders).find((ok) => ok.toLowerCase() === fl);
+          if (oldKey) {
+            if (oldHeaders[oldKey] !== fv) {
+              nextHeaders[oldKey] = fv;
+              hdrChanged = true;
+            }
+          } else if (TOKEN_KEY_RE.test(fk)) {
+            nextHeaders[fk] = fv;
+            hdrChanged = true;
+          }
+        }
+        if (hdrChanged) {
+          updated.customHeaders = JSON.stringify(nextHeaders);
+          changes.push('请求头');
+        }
+
+        if (changes.length > 0) {
+          const idx = sites.findIndex((s) => s.id === matchedSite.id);
+          if (idx >= 0) {
+            sites[idx] = updated;
+            state.expiredBySite[matchedSite.id] = false;
+            state.failuresBySite[matchedSite.id] = 0;
+            state.needTokenSyncBySite[matchedSite.id] = 0;
+            state.lastTokenSyncAtBySite[matchedSite.id] = Date.now();
+            appendSiteLog(
+              state,
+              matchedSite.id,
+              'SUCCESS',
+              item.origin,
+              `捕获到最新登录态的同接口成功请求，已自动刷新${changes.join('与')}并保存。`
+            );
+            await saveSites(sites);
+            await saveState(state);
+            const anyOn = sites.some((s) => s.enabled);
+            await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+          }
+        }
+        return;
+      }
+
+      // 3) 处于「待同步新 Token」窗口内时，尝试从同站其他 200 接口提取同名 Token 字段并实测校验
+      const needSyncUntil = state.needTokenSyncBySite[matchedSite.id] || 0;
+      if (needSyncUntil > now) {
+        const extractedTokens = extractTokenMapFromBody(item.body);
+        if (item.authHeader) extractedTokens.authorization = item.authHeader;
+        for (const [hk, hv] of Object.entries(item.capturedHeaders || {})) {
+          if (TOKEN_KEY_RE.test(hk) && hv) {
+            extractedTokens[hk.toLowerCase()] = hv;
+          }
+        }
+        if (Object.keys(extractedTokens).length > 0) {
+          await applyVerifiedTokenUpdates(
+            matchedSite.id,
+            item.origin,
+            extractedTokens,
+            `同站接口 ${item.pathname}`
+          );
+        }
+      }
+    })();
+  },
+  { urls: ['<all_urls>'], types: ['xmlhttprequest', 'other'] }
+);
+
+// ---------- 生命周期与消息处理 ----------
+chrome.runtime.onInstalled.addListener(async () => {
+  await ensureAlarm();
+  const { globalConfig, sites, state } = await loadData();
+  pruneExpiredLogs(state, globalConfig.logRetentionDays);
+  await syncDynamicContentScripts(sites);
+  appendSystemLog(state, 'INFO', `多站点会话保活助手已就绪（已配置 ${sites.length} 个网站，日志保留 ${globalConfig.logRetentionDays} 天）。`);
+  await saveState(state);
+  await runCycle(false);
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+  await ensureAlarm();
+  const { globalConfig, sites, state } = await loadData();
+  pruneExpiredLogs(state, globalConfig.logRetentionDays);
+  await saveState(state);
+  await syncDynamicContentScripts(sites);
+  await runCycle(false);
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ALARM_NAME) {
+    runCycle(false);
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    await ensureAlarm();
+    const { globalConfig, sites, state, sniffer } = await loadData();
+
+    if (msg.type === 'USER_ACTIVITY' && msg.origin) {
+      let u;
+      try { u = new URL(msg.origin); } catch { sendResponse({ ok: false }); return; }
+      const site = findMatchingSite(u, sites);
+      if (site) {
+        state.lastActivityBySite[site.id] = msg.ts || Date.now();
+        if (state.expiredBySite[site.id]) {
+          state.expiredBySite[site.id] = false;
+        }
+        await saveState(state);
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'PAGE_LOADED' && msg.origin) {
+      let u;
+      try { u = new URL(msg.origin); } catch { sendResponse({ ok: false }); return; }
+      const site = findMatchingSite(u, sites);
+      if (site && site.autoSyncToken) {
+        // 打开/重新登录刷新页面时，开启 30 分钟动态 Token 同步窗口，并尝试从页面存储中立即同步
+        const now = Date.now();
+        state.needTokenSyncBySite[site.id] = now + 30 * 60_000;
+        await saveState(state);
+
+        const lastCheck = lastStorageSyncCheckBySite.get(site.id) || 0;
+        if (now - lastCheck > 20_000 && sender && sender.tab && sender.tab.id) {
+          lastStorageSyncCheckBySite.set(site.id, now);
+          await trySyncFromTabStorage(site, sender.tab.id, msg.origin, '页面重载/重登自动检查');
+        }
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'LIFECYCLE_EVENT' && msg.origin) {
+      let u;
+      try { u = new URL(msg.origin); } catch { sendResponse({ ok: false }); return; }
+      const site = findMatchingSite(u, sites);
+      if (site) {
+        appendSiteLog(state, site.id, 'INFO', msg.origin, `标签页生命周期：${msg.event}${msg.hidden ? ' (后台)' : ' (前台)'}`);
+        await saveState(state);
+        if (String(msg.event || '').startsWith('resume')) {
+          runCycle(false, site.id);
+        }
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'GET_STATUS') {
+      const removed = pruneExpiredLogs(state, globalConfig.logRetentionDays);
+      if (removed > 0) {
+        await saveState(state);
+      }
+      const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+      const notificationPermission = await getNotificationPermissionLevel();
+      const alarmObj = await chrome.alarms.get(ALARM_NAME);
+      const nextAlarmAt = alarmObj && alarmObj.scheduledTime ? alarmObj.scheduledTime : 0;
+      const siteSummaries = sites.map((site) => {
+        const entry = bySiteId.get(site.id);
+        const tabs = entry ? entry.tabs : [];
+        const ds = state.dailyStatsBySite[site.id] || { success: 0, fail: 0, lastLatencyMs: 0 };
+        return {
+          site,
+          tabCount: tabs.length,
+          protectedCount: tabs.filter((t) => t.autoDiscardable === false).length,
+          origins: entry ? Array.from(entry.origins) : [],
+          lastActivity: state.lastActivityBySite[site.id] || 0,
+          lastSuccess: state.lastSuccessBySite[site.id] || 0,
+          lastAttempt: state.lastAttemptBySite[site.id] || 0,
+          failures: state.failuresBySite[site.id] || 0,
+          expired: !!state.expiredBySite[site.id],
+          logCount: (state.logsBySite[site.id] || []).length,
+          dailySuccess: ds.success || 0,
+          dailyFail: ds.fail || 0,
+          lastLatencyMs: ds.lastLatencyMs || 0,
+          lastTokenSyncAt: state.lastTokenSyncAtBySite[site.id] || 0,
+          recentPulses: state.recentPulsesBySite[site.id] || []
+        };
+      });
+      sendResponse({
+        globalConfig,
+        sites,
+        siteSummaries,
+        logsBySite: state.logsBySite,
+        systemLogs: state.systemLogs,
+        dailyStats: state.dailyStats,
+        lastTickAt: state.lastTickAt,
+        nextAlarmAt,
+        notificationPermission,
+        sniffer
+      });
+      return;
+    }
+
+    if (msg.type === 'TEST_NOTIFICATION') {
+      const perm = await getNotificationPermissionLevel();
+      const nid = `kd--test--system--${Date.now()}`;
+      const res = await createDesktopNotification(nid, {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+        title: '✅ 保活桌面通知测试成功',
+        message: `如果你在 macOS 右上角看到这条横幅，说明桌面通知链路完全正常（${formatTime()}）。`,
+        priority: 2,
+        silent: false
+      });
+      sendResponse({ ok: res.ok, permission: perm, error: res.error || '' });
+      return;
+    }
+
+    if (msg.type === 'MANUAL_PING') {
+      await runCycle(true, msg.siteId || null);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'SET_ALL_SITES_ENABLED') {
+      const nextEnabled = !!msg.enabled;
+      for (const s of sites) {
+        s.enabled = nextEnabled;
+      }
+      await saveSites(sites);
+      appendSystemLog(state, 'INFO', nextEnabled ? `已全部开启保活（共 ${sites.length} 个网站）。` : `已全部暂停保活（共 ${sites.length} 个网站）。`);
+      await saveState(state);
+      await updateBadge(nextEnabled && sites.length > 0 ? 'ON' : 'OFF', nextEnabled && sites.length > 0 ? '#16a34a' : '#6b7280');
+      sendResponse({ ok: true, enabled: nextEnabled });
+      return;
+    }
+
+    if (msg.type === 'TOGGLE_SITE') {
+      const target = sites.find((s) => s.id === msg.siteId);
+      if (target) {
+        target.enabled = typeof msg.enabled === 'boolean' ? msg.enabled : !target.enabled;
+        await saveSites(sites);
+        appendSiteLog(state, target.id, 'INFO', target.domain, target.enabled ? '已启用该站点自动保活。' : '已暂停该站点自动保活。');
+        await saveState(state);
+        const anyOn = sites.some((s) => s.enabled);
+        await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+        sendResponse({ ok: true, enabled: target.enabled });
+        return;
+      }
+      sendResponse({ ok: false });
+      return;
+    }
+
+    if (msg.type === 'SAVE_SITE') {
+      const normalized = normalizeSite(msg.site || {}, sites.length);
+      const idx = sites.findIndex((s) => s.id === normalized.id);
+      if (idx >= 0) {
+        sites[idx] = normalized;
+      } else {
+        sites.push(normalized);
+      }
+      await saveSites(sites);
+      await syncDynamicContentScripts(sites);
+      await injectContentScriptToMatchingTabs(normalized);
+      appendSiteLog(state, normalized.id, 'INFO', normalized.domain, `配置已保存：${normalized.method} ${normalized.endpointPath}（闲置 ${normalized.idleMin} 分钟 / 间隔 ${normalized.intervalMin} 分钟）。`);
+      await saveState(state);
+      sendResponse({ ok: true, site: normalized, sites });
+      return;
+    }
+
+    if (msg.type === 'DELETE_SITE') {
+      const nextSites = sites.filter((s) => s.id !== msg.siteId);
+      await saveSites(nextSites);
+      delete state.lastActivityBySite[msg.siteId];
+      delete state.lastSuccessBySite[msg.siteId];
+      delete state.lastAttemptBySite[msg.siteId];
+      delete state.failuresBySite[msg.siteId];
+      delete state.expiredBySite[msg.siteId];
+      delete state.lastSkipKeyBySite[msg.siteId];
+      delete state.needTokenSyncBySite[msg.siteId];
+      delete state.lastTokenSyncAtBySite[msg.siteId];
+      delete state.dailyStatsBySite[msg.siteId];
+      delete state.recentPulsesBySite[msg.siteId];
+      delete state.logsBySite[msg.siteId];
+      if (sniffer.candidatesBySite) delete sniffer.candidatesBySite[msg.siteId];
+      if (sniffer.targetSiteId === msg.siteId) {
+        sniffer.activeUntil = 0;
+        sniffer.targetSiteId = nextSites[0] ? nextSites[0].id : '';
+      }
+      await saveState(state);
+      await saveSniffer(sniffer);
+      await syncDynamicContentScripts(nextSites);
+      sendResponse({ ok: true, sites: nextSites });
+      return;
+    }
+
+    if (msg.type === 'SAVE_GLOBAL') {
+      const next = {
+        ...globalConfig,
+        ...(msg.payload || {}),
+        logRetentionDays: Math.max(1, Math.min(365, Number((msg.payload && msg.payload.logRetentionDays) ?? globalConfig.logRetentionDays) || 7))
+      };
+      await saveGlobalConfig(next);
+      const removed = pruneExpiredLogs(state, next.logRetentionDays);
+      appendSystemLog(
+        state,
+        'INFO',
+        `全局策略已保存（日志保留 ${next.logRetentionDays} 天${removed > 0 ? `，已清理 ${removed} 条过期日志` : ''}）。`
+      );
+      await saveState(state);
+      const anyOn = sites.some((s) => s.enabled);
+      await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+      sendResponse({ ok: true, globalConfig: next, removedLogs: removed });
+      return;
+    }
+
+    if (msg.type === 'IMPORT_ALL') {
+      const importedGlobal = { ...DEFAULT_GLOBAL, ...(msg.globalConfig || {}) };
+      const importedSites = Array.isArray(msg.sites) && msg.sites.length > 0
+        ? msg.sites.map((s, i) => normalizeSite(s, i))
+        : DEFAULT_SITES.map((s, i) => normalizeSite(s, i));
+      await saveGlobalConfig(importedGlobal);
+      await saveSites(importedSites);
+      await syncDynamicContentScripts(importedSites);
+      appendSystemLog(state, 'INFO', `已导入全部配置（共 ${importedSites.length} 个保活站点）。`);
+      await saveState(state);
+      sendResponse({ ok: true, globalConfig: importedGlobal, sites: importedSites });
+      return;
+    }
+
+    if (msg.type === 'RESET_ALL') {
+      const nextGlobal = { ...DEFAULT_GLOBAL };
+      const nextSites = DEFAULT_SITES.map((s, i) => normalizeSite(s, i));
+      await saveGlobalConfig(nextGlobal);
+      await saveSites(nextSites);
+      await syncDynamicContentScripts(nextSites);
+      appendSystemLog(state, 'INFO', '已恢复默认配置。');
+      await saveState(state);
+      sendResponse({ ok: true, globalConfig: nextGlobal, sites: nextSites });
+      return;
+    }
+
+    if (msg.type === 'CLEAR_LOGS') {
+      if (msg.siteId === '__system__') {
+        state.systemLogs = [];
+      } else if (msg.siteId === '__all__') {
+        state.logsBySite = {};
+        state.systemLogs = [];
+      } else if (msg.siteId) {
+        state.logsBySite[msg.siteId] = [];
+      }
+      await saveState(state);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'START_SNIFFER') {
+      const targetSite = sites.find((s) => s.id === msg.siteId) || sites[0];
+      if (!targetSite) {
+        sendResponse({ ok: false, error: '请先至少添加一个保活网站后再开始探测。' });
+        return;
+      }
+      const durationSec = Math.min(600, Math.max(30, Number(msg.durationSec) || 120));
+      sniffer.activeUntil = Date.now() + durationSec * 1000;
+      sniffer.targetSiteId = targetSite.id;
+      await saveSniffer(sniffer);
+      appendSiteLog(state, targetSite.id, 'INFO', targetSite.domain, `已开启接口自动探测（持续 ${durationSec} 秒），请在该网站页面进行一次只读查看操作。`);
+      await saveState(state);
+      await updateBadge('SCAN', '#2563eb');
+      sendResponse({ ok: true, sniffer });
+      return;
+    }
+
+    if (msg.type === 'STOP_SNIFFER') {
+      sniffer.activeUntil = 0;
+      await saveSniffer(sniffer);
+      const anyOn = sites.some((s) => s.enabled);
+      await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+      sendResponse({ ok: true, sniffer });
+      return;
+    }
+
+    if (msg.type === 'CLEAR_SNIFFER') {
+      if (msg.siteId && sniffer.candidatesBySite) {
+        sniffer.candidatesBySite[msg.siteId] = [];
+      }
+      await saveSniffer(sniffer);
+      sendResponse({ ok: true, sniffer });
+      return;
+    }
+
+    if (msg.type === 'TEST_ENDPOINT') {
+      const siteCfg = normalizeSite(msg.siteCfg || {}, 0);
+      let targetOrigin = msg.origin || null;
+
+      if (!targetOrigin) {
+        const allTabs = await chrome.tabs.query({});
+        for (const tab of allTabs) {
+          if (!tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+          let u;
+          try { u = new URL(tab.url); } catch { continue; }
+          if (matchSiteDomain(u, siteCfg.domain)) {
+            targetOrigin = u.origin;
+            break;
+          }
+        }
+      }
+
+      if (!targetOrigin) {
+        sendResponse({
+          ok: false,
+          error: `当前浏览器未打开匹配域名「${siteCfg.domain}」的标签页，请先打开并登录「${siteCfg.name}」后再测试。`
+        });
+        return;
+      }
+
+      try {
+        const mergedKw = mergeExpiredKeywords(globalConfig.expiredKeywords, siteCfg.expiredKeywords);
+        const result = await executeRequest(
+          targetOrigin,
+          siteCfg,
+          globalConfig.timeoutSec,
+          mergedKw
+        );
+        sendResponse({ ok: true, origin: targetOrigin, result });
+      } catch (err) {
+        sendResponse({ ok: false, origin: targetOrigin, error: err.message || String(err) });
+      }
+      return;
+    }
+
+    sendResponse({ ok: false });
+  })();
+  return true;
+});

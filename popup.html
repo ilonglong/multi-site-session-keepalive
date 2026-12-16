@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>多站点会话保活助手</title>
+  <style>
+    :root {
+      --bg-canvas: #FAF8F5;
+      --bg-track: #EFECE5;
+      --bg-subtle: #F5F2EB;
+      --surface: #FFFFFF;
+      --border: #E8E3DA;
+      --border-strong: #D6CFC2;
+      --ink: #1C1917;
+      --ink-secondary: #57534E;
+      --ink-muted: #78716C;
+      --ink-faint: #A8A29E;
+      --sage: #1F5C4B;
+      --sage-hover: #17483A;
+      --sage-soft: #EBF3F0;
+      --sage-border: #C4DDD4;
+      --terracotta: #C26D3A;
+      --terracotta-soft: #FDF1EA;
+      --brick: #B83B3B;
+      --charcoal: #262320;
+      --terminal-bg: #1C1917;
+      --font-serif: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      font-family: var(--font-sans);
+      width: 560px;
+      margin: 0;
+      padding: 14px 16px 10px;
+      font-size: 12px;
+      color: var(--ink);
+      background: var(--bg-canvas);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 9px; }
+    .brand-mark {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 1px 4px rgba(28, 25, 23, 0.14);
+      flex-shrink: 0;
+    }
+    .brand-mark img { width: 100%; height: 100%; display: block; }
+    .title {
+      font-family: var(--font-serif);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .badge-on { background: var(--sage-soft); color: var(--sage); border: 1px solid var(--sage-border); }
+    .badge-off { background: var(--bg-track); color: var(--ink-muted); border: 1px solid var(--border); }
+    .badge-scan { background: var(--terracotta-soft); color: var(--terracotta); }
+
+    .top-btns { display: flex; gap: 5px; align-items: center; }
+
+    button {
+      font-family: var(--font-sans);
+      padding: 5px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink-secondary);
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: var(--bg-subtle); color: var(--ink); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--sage); color: #fff; border-color: var(--sage); }
+    button.primary:hover { background: var(--sage-hover); }
+    button.dark { background: var(--charcoal); color: #FAF8F5; border-color: var(--charcoal); }
+    button.dark:hover { background: #141210; }
+    button.soft-sage { background: var(--sage-soft); color: var(--sage); border-color: var(--sage-border); }
+    button.soft-sage:hover:not(:disabled) { background: #DCECE6; }
+    button.soft-terra { background: var(--terracotta-soft); color: var(--terracotta); border-color: #F2D2BF; }
+    button.soft-terra:hover:not(:disabled) { background: #FBE5D8; }
+    button.xs { padding: 4px 9px; font-size: 11px; }
+
+    .site-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 6px;
+      margin-bottom: 10px;
+      max-height: 148px;
+      overflow-y: auto;
+    }
+    .site-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+    .site-row:hover { background: var(--bg-canvas); }
+    .site-row.selected { background: var(--sage-soft); border-color: var(--sage-border); }
+    .site-row + .site-row { margin-top: 2px; }
+    .site-main { min-width: 0; flex: 1; }
+    .site-name-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .site-name { font-weight: 600; color: var(--ink); font-size: 12.5px; }
+    .site-domain { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); }
+    .site-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+    .site-row-btns { display: flex; gap: 4px; flex-shrink: 0; }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot-ok { background: var(--sage); }
+    .dot-warn { background: var(--terracotta); }
+    .dot-err { background: var(--brick); }
+    .dot-idle { background: var(--ink-faint); }
+
+    /* 分站点日志切换栏 */
+    .log-site-tabs {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      padding-bottom: 7px;
+      margin-bottom: 7px;
+      border-bottom: 1px solid var(--border);
+    }
+    .log-site-tab {
+      white-space: nowrap;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+    }
+    .log-site-tab.active {
+      background: var(--sage);
+      color: #fff;
+      border-color: var(--sage);
+      font-weight: 600;
+    }
+
+    .log-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .filter-group { display: flex; gap: 4px; }
+    .fbtn {
+      padding: 2px 8px;
+      font-size: 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-muted);
+    }
+    .fbtn.active { background: var(--ink); color: #FAF8F5; border-color: var(--ink); }
+    .log-tools { display: flex; gap: 5px; }
+    .log-tools button { padding: 3px 9px; font-size: 11px; }
+
+    .logs {
+      height: 300px;
+      overflow-y: auto;
+      background: var(--terminal-bg);
+      color: #E7E5E4;
+      padding: 10px 12px;
+      border-radius: 11px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+      word-break: break-word;
+    }
+    .logs::-webkit-scrollbar, .site-card::-webkit-scrollbar { width: 7px; }
+    .logs::-webkit-scrollbar-thumb { background: #44403C; border-radius: 4px; }
+    .site-card::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
+    .log-SUCCESS { color: #6EE7B7; }
+    .log-WARN { color: #FCD34D; }
+    .log-ERROR { color: #FCA5A5; }
+    .log-INFO { color: #BAE6FD; }
+    .muted { color: var(--ink-muted); font-size: 11px; }
+
+    .popup-footer {
+      margin-top: 8px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--ink-faint);
+      letter-spacing: 0.02em;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="brand-mark">
+        <img src="icons/icon48.png" alt="Logo" />
+      </div>
+      <span class="title">多站点会话保活</span>
+      <span id="statusBadge" class="badge badge-off">加载中</span>
+    </div>
+    <div class="top-btns">
+      <button id="btnEnableAll" class="soft-sage xs">全部开启</button>
+      <button id="btnDisableAll" class="soft-terra xs">全部暂停</button>
+      <button id="btnManualAll" class="primary xs">全部手动保活</button>
+      <button id="btnOpenOptions" class="dark xs">设置页</button>
+    </div>
+  </div>
+
+  <!-- 各网站独立状态 -->
+  <div id="sitesBox" class="site-card">
+    <div class="muted" style="padding:6px;">正在加载站点状态...</div>
+  </div>
+
+  <!-- 分站点独立日志切换栏 -->
+  <div id="logSiteTabs" class="log-site-tabs"></div>
+
+  <div class="log-header">
+    <div class="filter-group" id="popupFilters">
+      <button class="fbtn active" data-level="ALL">全部</button>
+      <button class="fbtn" data-level="SUCCESS">成功</button>
+      <button class="fbtn" data-level="WARN">警告</button>
+      <button class="fbtn" data-level="ERROR">错误</button>
+    </div>
+    <div class="log-tools">
+      <button id="btnCopyLog">复制当前</button>
+      <button id="btnClearLog">清空当前</button>
+    </div>
+  </div>
+  <div id="logsBox" class="logs"></div>
+
+  <div class="popup-footer">Designed &amp; Crafted by Juno · &copy; 2026 Juno</div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

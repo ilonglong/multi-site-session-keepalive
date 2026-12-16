@@ -1,0 +1,1217 @@
+const $ = (id) => document.getElementById(id);
+
+let currentData = null;
+let editingSiteId = null;
+let isNewDraftSite = false;
+let siteFormDirty = false;
+let loadedSiteSnapshot = '';
+let dismissedSyncAt = 0;
+let snifferViewSiteId = null;
+let selectedLogSiteId = null;
+let currentLogFilter = 'ALL';
+let sniffCountdownTimer = null;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtLogTime(l) {
+  if (!l || !l.ts) return l ? (l.time || '') : '';
+  const d = new Date(l.ts);
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const hms = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+    return hms;
+  }
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hms}`;
+}
+
+function fmtAgo(ts) {
+  if (!ts) return '无';
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return `${sec}秒前`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}分${sec % 60}秒前`;
+  return `${Math.floor(sec / 3600)}小时${Math.floor((sec % 3600) / 60)}分前`;
+}
+
+function setToast(text, kind = 'ok') {
+  const el = $('saveToast');
+  el.textContent = text;
+  el.className = `toast-bar toast-${kind}`;
+}
+
+function normalizeDomain(raw) {
+  return String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+}
+
+function isBuiltinKdDomain(domain) {
+  const d = normalizeDomain(domain).replace(/:\d+$/, '');
+  return d === '*.kdgalaxy.com' || d.endsWith('.kdgalaxy.com');
+}
+
+async function requestDomainPermission(domain) {
+  const hostOnly = normalizeDomain(domain).replace(/:\d+$/, '');
+  if (!hostOnly || isBuiltinKdDomain(hostOnly)) return true;
+  const origins = [`https://${hostOnly}/*`, `http://${hostOnly}/*`];
+  try {
+    const already = await chrome.permissions.contains({ origins });
+    if (already) return true;
+    return await chrome.permissions.request({ origins });
+  } catch {
+    return false;
+  }
+}
+
+// ---------- 未保存修改守卫（Dirty Guard） ----------
+function updateDirtyUI() {
+  const hint = $('siteBarHint');
+  if (!hint) return;
+  if (siteFormDirty) {
+    const label = $('sName').value.trim() || (isNewDraftSite ? '新网站' : '当前网站');
+    hint.innerHTML = `<span class="dirty-indicator">● 「${escapeHtml(label)}」有未保存修改</span>`;
+  } else {
+    const label = $('sName').value.trim() || $('sDomain').value.trim();
+    hint.textContent = isNewDraftSite ? '正在新建保活网站' : `当前站点：${label || '未命名'}`;
+  }
+}
+
+function markSiteFormDirty() {
+  siteFormDirty = true;
+  updateDirtyUI();
+  updateAdvSummary();
+}
+
+function confirmDiscardIfDirty() {
+  if (!siteFormDirty) return true;
+  const name = $('sName').value.trim() || '当前网站';
+  return confirm(`「${name}」有未保存的修改，确定放弃修改并继续吗？`);
+}
+
+// ---------- 页签切换 ----------
+function switchTab(tabName, skipDirtyCheck = false) {
+  const valid = ['overview', 'sites', 'sniffer', 'strategy', 'logs'];
+  const target = valid.includes(tabName) ? tabName : 'overview';
+
+  const currentlyOnSites = $('panel-sites') && $('panel-sites').classList.contains('active');
+  if (!skipDirtyCheck && currentlyOnSites && target !== 'sites' && !confirmDiscardIfDirty()) {
+    return false;
+  }
+
+  $('tabBar').querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === target);
+  });
+  valid.forEach((name) => {
+    const panel = $(`panel-${name}`);
+    if (panel) panel.classList.toggle('active', name === target);
+  });
+  const baseHash = `#${target}`;
+  if (!location.hash.startsWith(baseHash)) {
+    history.replaceState(null, '', baseHash);
+  }
+  return true;
+}
+
+$('tabBar').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab-btn[data-tab]');
+  if (btn) switchTab(btn.dataset.tab);
+});
+
+// ---------- 表单辅助 ----------
+function toggleSitePostFields() {
+  const isPost = $('sMethod').value === 'POST';
+  $('sContentType').disabled = !isPost;
+  $('sPostBody').disabled = !isPost;
+  $('sPostBodyWrap').style.opacity = isPost ? '1' : '0.55';
+}
+
+function checkSiteIntervalWarn() {
+  const v = Number($('sIntervalMin').value) || 10;
+  $('sIntervalWarn').style.display = v < 3 ? 'block' : 'none';
+}
+
+function updateAdvSummary() {
+  const parts = [];
+  const method = $('sMethod').value;
+  const body = ($('sPostBody').value || '').trim();
+  const hdrs = ($('sCustomHeaders').value || '').trim();
+  const extraKw = ($('sExpiredKeywords').value || '').trim();
+
+  if (method === 'POST' && body && body !== '{}') parts.push(`POST 体 ${body.length} 字符`);
+  if (hdrs) {
+    try {
+      const cnt = Object.keys(JSON.parse(hdrs)).length;
+      if (cnt > 0) parts.push(`${cnt} 个请求头`);
+    } catch {
+      parts.push('自定义请求头');
+    }
+  }
+  if (extraKw) parts.push('含单站失效词');
+  $('advSummaryMeta').textContent = parts.length > 0 ? parts.join(' · ') : '使用默认参数';
+}
+
+function showTestBox(boxId, ok, text) {
+  const box = $(boxId);
+  box.style.display = 'block';
+  box.className = `test-box ${ok ? 'test-ok' : 'test-err'}`;
+  box.textContent = text;
+}
+
+// ---------- 精确倒计时（几分几秒） ----------
+function formatCountdownSec(totalSec) {
+  const sec = Math.max(0, Math.floor(totalSec));
+  if (sec >= 3600) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${h}小时${m}分`;
+  }
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}分${String(s).padStart(2, '0')}秒`;
+}
+
+function estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt) {
+  const s = item.site;
+  if (!s.enabled) return '已暂停';
+  if (item.tabCount === 0) return '未打开';
+  if (item.expired) return '待重登';
+
+  const now = Date.now();
+  const idleDue = item.lastActivity > 0 ? item.lastActivity + s.idleMin * 60_000 : 0;
+  let nextTs = 0;
+
+  if (item.failures > 0) {
+    const waitMin = item.failures >= globalConfig.maxFailures ? globalConfig.longRetryMin : globalConfig.retryMin;
+    nextTs = (item.lastAttempt || now) + waitMin * 60_000;
+  } else {
+    const intervalDue = item.lastSuccess > 0 ? item.lastSuccess + s.intervalMin * 60_000 : 0;
+    nextTs = Math.max(idleDue, intervalDue);
+  }
+
+  let diffSec = Math.ceil((nextTs - now) / 1000);
+  if (diffSec <= 0) {
+    // 已到点，精准使用 chrome.alarms 真实下一次触发时间（不受其他站点手动保活影响）
+    if (nextAlarmAt > now) {
+      diffSec = Math.ceil((nextAlarmAt - now) / 1000);
+    } else if (lastTickAt > 0) {
+      const nextTick = lastTickAt + 60_000;
+      const tickDiff = Math.ceil((nextTick - now) / 1000);
+      diffSec = tickDiff > 0 ? Math.min(60, tickDiff) : 0;
+    } else {
+      diffSec = 0;
+    }
+  }
+  return formatCountdownSec(diffSec);
+}
+
+function renderPulseBarsHtml(pulses) {
+  const list = Array.isArray(pulses) ? pulses.slice(-16) : [];
+  const padCount = Math.max(0, 16 - list.length);
+  const bars = [];
+  for (let i = 0; i < padCount; i++) {
+    bars.push('<span class="pbar" title="暂无记录"></span>');
+  }
+  for (const p of list) {
+    const cls = p.ok ? 'pbar-ok' : (p.expired ? 'pbar-exp' : 'pbar-warn');
+    const stText = p.ok ? '保活成功' : (p.expired ? '会话失效' : '请求异常');
+    const msText = p.ms > 0 ? ` · ${p.ms}ms` : '';
+    const tip = `${fmtLogTime({ ts: p.ts })} · ${stText}${msText}`;
+    bars.push(`<span class="pbar ${cls}" title="${escapeHtml(tip)}"></span>`);
+  }
+  return bars.join('');
+}
+
+// ---------- 渲染：顶部状态 & 页签 1（分站点实时保活总览） ----------
+function renderHeaderAndOverview(data) {
+  const { globalConfig, sites, siteSummaries, sniffer, dailyStats, notificationPermission, lastTickAt, nextAlarmAt } = data;
+  const sniffing = sniffer && sniffer.activeUntil > Date.now();
+  const enabledSitesCount = sites.filter((s) => s.enabled).length;
+
+  const pill = $('statusPill');
+  const pillText = $('statusPillText');
+  if (sniffing) {
+    pillText.textContent = '接口探测中';
+    pill.className = 'status-pill pill-scan';
+  } else if (sites.length === 0 || enabledSitesCount === 0) {
+    pillText.textContent = '全部已暂停';
+    pill.className = 'status-pill pill-off';
+  } else if (enabledSitesCount === sites.length) {
+    pillText.textContent = '全部守护中';
+    pill.className = 'status-pill pill-on';
+  } else {
+    pillText.textContent = `守护中 (${enabledSitesCount}/${sites.length})`;
+    pill.className = 'status-pill pill-on';
+  }
+
+  $('btnEnableAll').disabled = sites.length === 0 || enabledSitesCount === sites.length;
+  $('btnDisableAll').disabled = sites.length === 0 || enabledSitesCount === 0;
+
+  // 页签 4 通知权限状态
+  const permEl = $('notifPermStatus');
+  if (permEl) {
+    if (notificationPermission === 'granted') {
+      permEl.textContent = 'Edge 扩展通知权限已允许（granted）';
+      permEl.style.color = '#1F5C4B';
+    } else if (notificationPermission === 'denied') {
+      permEl.textContent = 'Edge 已禁用通知权限（denied），请到 Edge 设置开启';
+      permEl.style.color = '#B83B3B';
+    } else {
+      permEl.textContent = `状态：${notificationPermission || '未知'}`;
+      permEl.style.color = '#78716C';
+    }
+  }
+
+  const openTabsTotal = siteSummaries.reduce((acc, s) => acc + s.tabCount, 0);
+  $('badgeOpenTabs').textContent = String(openTabsTotal);
+  $('badgeSites').textContent = String(sites.length);
+  const ovCnt = $('overviewSiteCountBadge');
+  if (ovCnt) ovCnt.textContent = String(sites.length);
+
+  // 顶部 4 格全局汇总条
+  const okCnt = (dailyStats && dailyStats.success) || 0;
+  const failCnt = (dailyStats && dailyStats.fail) || 0;
+  const totalCnt = okCnt + failCnt;
+  $('sumSites').textContent = `${enabledSitesCount} / ${sites.length}`;
+  $('sumTabs').textContent = String(openTabsTotal);
+  $('sumToday').textContent = `${okCnt} 次`;
+  $('sumRate').textContent = totalCnt > 0 ? `${Math.round((okCnt / totalCnt) * 100)}%` : '--';
+
+  // 各网站专属实时保活总览卡片（开关在右上角，底部胶囊保持简洁）
+  if (siteSummaries.length === 0) {
+    $('overviewGrid').innerHTML = '<div class="site-bento-card"><span class="muted">尚未配置保活网站，请点击右上角「+ 新增网站」。</span></div>';
+  } else {
+    $('overviewGrid').innerHTML = siteSummaries.map((item) => {
+      const s = item.site;
+      let haloClass = 'halo-muted';
+      let tagHtml = '<span class="soft-tag soft-tag-stone">未打开</span>';
+
+      if (!s.enabled) {
+        haloClass = 'halo-muted';
+        tagHtml = '<span class="soft-tag soft-tag-stone">已暂停</span>';
+      } else if (item.tabCount > 0) {
+        if (item.expired) {
+          haloClass = 'halo-brick';
+          tagHtml = '<span class="soft-tag soft-tag-brick">会话失效</span>';
+        } else if (item.failures > 0) {
+          haloClass = 'halo-terra';
+          tagHtml = `<span class="soft-tag soft-tag-terra">重试中 (${item.failures})</span>`;
+        } else {
+          haloClass = 'halo-sage';
+          tagHtml = `<span class="soft-tag soft-tag-sage">${item.tabCount} 页签守护中</span>`;
+        }
+      }
+
+      const fastTag = s.intervalMin <= 2
+        ? '<span class="soft-tag soft-tag-terra" title="保活间隔 ≤2 分钟，验证完建议改回 10~15 分钟">测试高频</span>'
+        : '';
+
+      const sTotal = (item.dailySuccess || 0) + (item.dailyFail || 0);
+      const sRate = sTotal > 0 ? `${Math.round((item.dailySuccess / sTotal) * 100)}%` : '--';
+      const sLatency = item.lastLatencyMs > 0 ? `${item.lastLatencyMs}ms` : '--';
+      const nextText = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt);
+
+      const fullSubTitle = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
+
+      return `<div class="site-bento-card">
+        <div class="site-bento-head">
+          <div class="site-bento-top">
+            <span class="site-bento-name">${escapeHtml(s.name)}</span>
+            <span class="halo-dot ${haloClass}"></span>
+            ${tagHtml}
+            ${fastTag}
+          </div>
+
+          <!-- 开启/暂停开关在卡片右上角 -->
+          <label class="ios-switch" title="${s.enabled ? '点击暂停该网站保活' : '点击开启该网站保活'}">
+            <input type="checkbox" data-ov-switch="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} />
+            <span class="ios-track"></span>
+            <span class="ios-label">${s.enabled ? '开启' : '暂停'}</span>
+          </label>
+        </div>
+
+        <div class="site-bento-meta">
+          <div class="site-domain-line" title="${escapeHtml(s.domain)}">${escapeHtml(s.domain)}</div>
+          <div class="route-pill" title="${escapeHtml(s.method)} ${escapeHtml(s.endpointPath)}">${escapeHtml(s.method)} ${escapeHtml(s.endpointPath)}</div>
+        </div>
+
+        <div class="site-metrics">
+          <div class="sm-item">
+            <div class="sm-k">今日续期</div>
+            <div class="sm-v sage">${item.dailySuccess || 0} 次</div>
+          </div>
+          <div class="sm-item">
+            <div class="sm-k">成功率</div>
+            <div class="sm-v">${sRate}</div>
+          </div>
+          <div class="sm-item">
+            <div class="sm-k">最近耗时</div>
+            <div class="sm-v">${sLatency}</div>
+          </div>
+          <div class="sm-item">
+            <div class="sm-k">下次预计</div>
+            <div class="sm-v" data-countdown-site="${escapeHtml(s.id)}">${escapeHtml(nextText)}</div>
+          </div>
+        </div>
+
+        <div class="pulse-row">
+          <span class="pulse-label">最近 16 次脉搏</span>
+          <div class="pulse-bars">${renderPulseBarsHtml(item.recentPulses)}</div>
+        </div>
+
+        <div class="site-bento-foot">
+          <div class="site-bento-sub" data-ago-site="${escapeHtml(s.id)}" title="${escapeHtml(fullSubTitle)}">
+            闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m · 续期 ${fmtAgo(item.lastSuccess)}
+          </div>
+          <div class="action-capsule">
+            <button class="cap-btn" data-ov-ping="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}>手动保活</button>
+            <span class="cap-sep">·</span>
+            <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}">探测</button>
+            <span class="cap-sep">·</span>
+            <button class="cap-btn" data-ov-logs="${escapeHtml(s.id)}">日志</button>
+            <span class="cap-sep">·</span>
+            <button class="cap-btn" data-ov-edit="${escapeHtml(s.id)}">编辑</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  // 底部 Edge 休眠白名单快捷复制
+  const copyButtons = [
+    { label: 'edge://settings/system', val: 'edge://settings/system' },
+    { label: 'edge://discards', val: 'edge://discards' },
+    ...sites.map((s) => ({ label: s.domain, val: s.domain }))
+  ];
+  $('copyHelpers').innerHTML = copyButtons
+    .map((b) => `<button class="copy-pill" data-copy="${escapeHtml(b.val)}">${escapeHtml(b.label)}</button>`)
+    .join('');
+}
+
+// 每秒仅刷新倒计时与相对时间文本，不重绘整张卡片（零闪烁）
+function tickOverviewCountdowns() {
+  if (!currentData || document.hidden) return;
+  const panel = $('panel-overview');
+  if (!panel || !panel.classList.contains('active')) return;
+  const { siteSummaries, globalConfig, lastTickAt, nextAlarmAt } = currentData;
+  for (const item of siteSummaries) {
+    const el = panel.querySelector(`[data-countdown-site="${CSS.escape(item.site.id)}"]`);
+    if (el) {
+      el.textContent = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt);
+    }
+    const agoEl = panel.querySelector(`[data-ago-site="${CSS.escape(item.site.id)}"]`);
+    if (agoEl) {
+      const s = item.site;
+      agoEl.textContent = `闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m · 续期 ${fmtAgo(item.lastSuccess)}`;
+      agoEl.title = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
+    }
+  }
+}
+
+// ---------- 渲染：页签 2（网站与接口管理） ----------
+function siteParamsSnapshot(site) {
+  return JSON.stringify([site.endpointPath || '', site.postBody || '', site.customHeaders || '', site.contentType || '']);
+}
+
+function populateSiteForm(site, isNew = false) {
+  editingSiteId = site.id;
+  isNewDraftSite = isNew;
+  siteFormDirty = false;
+  loadedSiteSnapshot = siteParamsSnapshot(site);
+  dismissedSyncAt = 0;
+
+  $('siteEditorTitle').textContent = isNew ? '新增保活网站（未保存）' : (site.name || '未命名网站');
+  $('btnDeleteSite').disabled = isNew;
+  $('btnGoSniffSite').disabled = isNew;
+  $('tokenSyncBanner').classList.remove('show');
+
+  $('sName').value = site.name || '';
+  $('sDomain').value = site.domain || '';
+  $('sEnabled').checked = site.enabled !== false;
+  $('sPokeFrontend').checked = site.pokeFrontend !== false;
+  $('sAutoSyncToken').checked = site.autoSyncToken !== false;
+  $('sIdleMin').value = site.idleMin ?? 8;
+  $('sIntervalMin').value = site.intervalMin ?? 10;
+  $('sNotifyMode').value = site.notifyMode || 'inherit';
+  $('sMethod').value = (site.method || 'GET').toUpperCase();
+  $('sContentType').value = site.contentType || 'application/json; charset=UTF-8';
+  $('sEndpoint').value = site.endpointPath || '/';
+  $('sPostBody').value = site.postBody ?? '{}';
+  $('sCustomHeaders').value = site.customHeaders || '';
+  $('sExpiredKeywords').value = site.expiredKeywords || '';
+  $('siteTestResult').style.display = 'none';
+  $('sAdvancedBox').open = false;
+
+  toggleSitePostFields();
+  checkSiteIntervalWarn();
+  updateAdvSummary();
+  updateDirtyUI();
+}
+
+function checkTokenSyncBanner(data) {
+  if (isNewDraftSite || !editingSiteId || !data) return;
+  const summary = data.siteSummaries.find((x) => x.site.id === editingSiteId);
+  if (!summary) return;
+
+  const freshSnap = siteParamsSnapshot(summary.site);
+  const syncAt = summary.lastTokenSyncAt || 0;
+  if (freshSnap !== loadedSiteSnapshot && syncAt > dismissedSyncAt) {
+    $('tokenSyncText').textContent = `后台已于 ${fmtLogTime({ ts: syncAt })} 自动同步「${summary.site.name}」的最新 Token / 请求体参数。`;
+    $('tokenSyncBanner').classList.add('show');
+  } else {
+    $('tokenSyncBanner').classList.remove('show');
+  }
+}
+
+function readSiteForm() {
+  const name = $('sName').value.trim();
+  const domain = normalizeDomain($('sDomain').value);
+  const endpointPath = $('sEndpoint').value.trim();
+  const customHeaders = $('sCustomHeaders').value.trim();
+
+  if (!name) throw new Error('请填写网站自定义显示名（如：金蝶正式、公司 OA）');
+  if (!domain) throw new Error('请填写网站域名（如：example.kdgalaxy.com）');
+  if (!endpointPath) throw new Error('请填写保活接口路径（如：/api/heartbeat）');
+  if (customHeaders) {
+    try {
+      const parsed = JSON.parse(customHeaders);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('附加请求头必须是 JSON 对象');
+      }
+    } catch (e) {
+      throw new Error(`附加请求头 JSON 格式有误：${e.message}`);
+    }
+  }
+
+  return {
+    id: editingSiteId || `site_${Date.now()}`,
+    name,
+    domain,
+    enabled: $('sEnabled').checked,
+    pokeFrontend: $('sPokeFrontend').checked,
+    autoSyncToken: $('sAutoSyncToken').checked,
+    idleMin: Math.max(1, Math.min(120, Number($('sIdleMin').value) || 8)),
+    intervalMin: Math.max(1, Math.min(120, Number($('sIntervalMin').value) || 10)),
+    notifyMode: $('sNotifyMode').value || 'inherit',
+    method: $('sMethod').value,
+    contentType: $('sContentType').value.trim() || 'application/json; charset=UTF-8',
+    endpointPath,
+    postBody: $('sPostBody').value,
+    customHeaders,
+    expiredKeywords: $('sExpiredKeywords').value.trim()
+  };
+}
+
+function renderSiteSidebar(sites, forceRepopulate = false) {
+  if (!isNewDraftSite && (!editingSiteId || !sites.some((s) => s.id === editingSiteId))) {
+    if (sites.length > 0) {
+      populateSiteForm(sites[0], false);
+    } else {
+      startCreateNewSite(true);
+    }
+  } else if (forceRepopulate && !isNewDraftSite) {
+    const found = sites.find((s) => s.id === editingSiteId);
+    if (found) populateSiteForm(found, false);
+  }
+
+  $('siteNavList').innerHTML = sites.map((s) => {
+    const active = !isNewDraftSite && s.id === editingSiteId;
+    return `<button class="site-nav-item ${active ? 'active' : ''}" data-pick-site="${escapeHtml(s.id)}">
+      <div class="site-nav-name">
+        <span>${escapeHtml(s.name)}</span>
+        <span class="dot ${s.enabled ? 'dot-on' : 'dot-off'}"></span>
+      </div>
+      <div class="site-nav-dom">${escapeHtml(s.domain)}</div>
+    </button>`;
+  }).join('');
+}
+
+function startCreateNewSite(skipDirtyCheck = false) {
+  if (!skipDirtyCheck && !confirmDiscardIfDirty()) return;
+  populateSiteForm({
+    id: `site_${Date.now()}`,
+    name: '',
+    domain: '',
+    enabled: true,
+    pokeFrontend: true,
+    autoSyncToken: true,
+    idleMin: 8,
+    intervalMin: 10,
+    notifyMode: 'inherit',
+    method: 'GET',
+    contentType: 'application/json; charset=UTF-8',
+    endpointPath: '/',
+    postBody: '{}',
+    customHeaders: '',
+    expiredKeywords: ''
+  }, true);
+  if (currentData) renderSiteSidebar(currentData.sites, false);
+  $('sName').focus();
+}
+
+// ---------- 渲染：页签 3（单站点接口自动探测） ----------
+function renderSniffer(data) {
+  const { sites, sniffer } = data;
+  const remaining = sniffer ? Math.max(0, Math.ceil((sniffer.activeUntil - Date.now()) / 1000)) : 0;
+
+  if (!snifferViewSiteId || !sites.some((s) => s.id === snifferViewSiteId)) {
+    snifferViewSiteId = (sniffer && sniffer.targetSiteId && sites.some((s) => s.id === sniffer.targetSiteId))
+      ? sniffer.targetSiteId
+      : (sites[0] ? sites[0].id : '');
+  }
+
+  const sel = $('snifferSiteSelect');
+  sel.innerHTML = sites.length === 0
+    ? '<option value="">请先添加网站</option>'
+    : sites.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.domain)})</option>`).join('');
+  sel.value = snifferViewSiteId || '';
+
+  const allList = (sniffer && sniffer.candidatesBySite && sniffer.candidatesBySite[snifferViewSiteId]) || [];
+  const totalCandidates = Object.values((sniffer && sniffer.candidatesBySite) || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
+
+  const timerEl = $('snifferTimer');
+  const tabBadge = $('badgeSniffer');
+  if (remaining > 0) {
+    const activeTarget = sites.find((s) => s.id === sniffer.targetSiteId);
+    const activeName = activeTarget ? activeTarget.name : '目标站点';
+    timerEl.textContent = `正在探测「${activeName}」，剩余 ${remaining} 秒...`;
+    timerEl.style.color = '#C26D3A';
+    tabBadge.textContent = `${remaining}s`;
+    tabBadge.className = 'tab-badge scanning';
+    $('btnStartSniff').disabled = true;
+    $('btnStopSniff').disabled = false;
+    startSniffCountdown();
+  } else {
+    timerEl.textContent = '未开启探测';
+    timerEl.style.color = '#78716C';
+    tabBadge.textContent = String(totalCandidates);
+    tabBadge.className = 'tab-badge';
+    $('btnStartSniff').disabled = sites.length === 0;
+    $('btnStopSniff').disabled = true;
+    stopSniffCountdown();
+  }
+
+  const hideRisky = $('chkHideRisky').checked;
+  const visible = allList
+    .map((item, origIdx) => ({ item, origIdx }))
+    .filter(({ item }) => !hideRisky || item.level !== 'risky');
+
+  const container = $('candidatesContainer');
+  if (visible.length === 0) {
+    container.innerHTML = allList.length > 0
+      ? '<div class="muted" style="margin-top:6px;">该网站捕获的均为疑似写操作接口，已被安全过滤。可取消勾选「隐藏疑似写操作」查看，或在该网站点击只读功能重试。</div>'
+      : '<div class="muted" style="margin-top:6px;">该网站尚未捕获到接口记录。选择此网站点击「开始探测」后，去该网站页面点一下头像/消息通知即可实时出现。</div>';
+    return;
+  }
+
+  container.innerHTML = visible.map(({ item: c, origIdx }) => {
+    const tagClass = c.level === 'recommended' ? 'tag-recommended' : (c.level === 'risky' ? 'tag-risky' : 'tag-neutral');
+    const bodyPreview = c.body
+      ? `<div class="cand-meta">Payload: ${escapeHtml(c.body.slice(0, 320))}${c.body.length > 320 ? '...' : ''}</div>`
+      : '';
+    const hdrPreview = c.capturedHeaders
+      ? `<div class="cand-meta">捕获自定义头: ${escapeHtml(c.capturedHeaders.slice(0, 260))}</div>`
+      : '';
+    return `<div class="candidate ${escapeHtml(c.level || 'neutral')}">
+      <div class="cand-top">
+        <div>
+          <span class="tag ${tagClass}">${escapeHtml(c.tag || '候选')}</span>
+          <span class="tag tag-method">${escapeHtml(c.method)}</span>
+          <span class="muted">HTTP ${escapeHtml(c.statusCode)} · 命中 ${escapeHtml(c.hits)} 次 · ${escapeHtml(new URL(c.origin).host)}</span>
+        </div>
+        <div class="btn-row">
+          <button class="sm" data-action="test-cand" data-idx="${origIdx}">测试</button>
+          <button class="sm primary" data-action="adopt-cand" data-idx="${origIdx}">一键采用到此网站</button>
+        </div>
+      </div>
+      <div class="cand-path">${escapeHtml(c.pathWithQuery)}</div>
+      ${bodyPreview}
+      ${hdrPreview}
+    </div>`;
+  }).join('');
+}
+
+// ---------- 渲染：页签 4（全局策略） ----------
+function fillGlobalForm(g) {
+  $('gProtectDiscard').checked = g.autoProtectDiscard !== false;
+  $('gNotifySuccess').checked = g.notifyOnSuccess !== false;
+  $('gNotifyExpired').checked = g.notifyOnExpired !== false;
+  $('gTimeoutSec').value = g.timeoutSec ?? 15;
+  $('gRetryMin').value = g.retryMin ?? 2;
+  $('gMaxFailures').value = g.maxFailures ?? 3;
+  $('gLongRetryMin').value = g.longRetryMin ?? 10;
+  $('gLogRetentionDays').value = g.logRetentionDays ?? 7;
+  $('gExpiredKeywords').value = g.expiredKeywords || '';
+}
+
+// ---------- 渲染：页签 5（分站点独立日志） ----------
+function getSelectedLogs(data) {
+  if (!data) return [];
+  if (selectedLogSiteId === '__system__') return data.systemLogs || [];
+  return (data.logsBySite && data.logsBySite[selectedLogSiteId]) || [];
+}
+
+function renderLogsTab(data) {
+  const { siteSummaries, systemLogs } = data;
+  const totalLogs = siteSummaries.reduce((acc, s) => acc + s.logCount, 0) + (systemLogs || []).length;
+  $('badgeLogs').textContent = String(totalLogs);
+
+  const validIds = new Set(siteSummaries.map((s) => s.site.id));
+  validIds.add('__system__');
+  if (!selectedLogSiteId || !validIds.has(selectedLogSiteId)) {
+    selectedLogSiteId = siteSummaries[0] ? siteSummaries[0].site.id : '__system__';
+  }
+
+  const pillsHtml = siteSummaries.map((item) => {
+    const active = selectedLogSiteId === item.site.id;
+    return `<button class="log-site-pill ${active ? 'active' : ''}" data-log-site="${escapeHtml(item.site.id)}">${escapeHtml(item.site.name)} (${item.logCount})</button>`;
+  }).join('');
+  const sysActive = selectedLogSiteId === '__system__';
+  $('logSitePills').innerHTML = pillsHtml +
+    `<button class="log-site-pill ${sysActive ? 'active' : ''}" data-log-site="__system__">系统日志 (${(systemLogs || []).length})</button>`;
+
+  const kw = ($('logSearch').value || '').trim().toLowerCase();
+  const filtered = getSelectedLogs(data).filter((l) => {
+    if (currentLogFilter !== 'ALL' && l.level !== currentLogFilter) return false;
+    if (kw) {
+      return `${l.time} ${l.host} ${l.level} ${l.message}`.toLowerCase().includes(kw);
+    }
+    return true;
+  });
+
+  $('logsBox').innerHTML = filtered.length === 0
+    ? '<div class="muted">当前网站在此筛选条件下暂无日志。</div>'
+    : filtered.map((l) => {
+        const hostPart = l.host ? `[${escapeHtml(l.host)}] ` : '';
+        return `<div class="log-${escapeHtml(l.level)}">[${escapeHtml(fmtLogTime(l))}] ${hostPart}[${escapeHtml(l.level)}] ${escapeHtml(l.message)}</div>`;
+      }).join('');
+}
+
+// ---------- 总加载 ----------
+async function loadAll(initForms = false) {
+  const data = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
+  currentData = data;
+  renderHeaderAndOverview(data);
+  renderSiteSidebar(data.sites, initForms);
+  checkTokenSyncBanner(data);
+  renderSniffer(data);
+  if (initForms) {
+    fillGlobalForm(data.globalConfig);
+  }
+  renderLogsTab(data);
+}
+
+function startSniffCountdown() {
+  if (sniffCountdownTimer) return;
+  sniffCountdownTimer = setInterval(() => {
+    if (currentData) renderSniffer(currentData);
+  }, 1000);
+}
+
+function stopSniffCountdown() {
+  if (sniffCountdownTimer) {
+    clearInterval(sniffCountdownTimer);
+    sniffCountdownTimer = null;
+  }
+}
+
+async function runEndpointTest(boxId, siteCfg, origin) {
+  showTestBox(boxId, true, `正在使用「${siteCfg.name}」的当前登录态发起测试请求...`);
+  const resp = await chrome.runtime.sendMessage({
+    type: 'TEST_ENDPOINT',
+    siteCfg,
+    origin
+  });
+  if (!resp || !resp.ok) {
+    showTestBox(boxId, false, `测试失败：${(resp && resp.error) || '未知错误'}`);
+    return;
+  }
+  const r = resp.result;
+  const statusLine = r.expiredReason
+    ? `⚠️ 疑似会话失效：${r.expiredReason}`
+    : (r.ok ? '✅ 请求成功（未命中登录失效特征）' : `⚠️ 异常状态码 HTTP ${r.status}`);
+  showTestBox(boxId, r.ok && !r.expiredReason, [
+    statusLine,
+    `目标 URL：${r.method} ${r.targetUrl}`,
+    `HTTP 状态：${r.status} ｜ 耗时：${r.elapsed}ms${r.redirected ? ` ｜ 重定向至：${r.finalUrl}` : ''}`,
+    `响应预览：${r.preview || '(空响应体)'}`
+  ].join('\n'));
+}
+
+// ---------- 顶部全部开启 / 全部暂停 / 立即保活 ----------
+$('btnEnableAll').addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'SET_ALL_SITES_ENABLED', enabled: true });
+  await loadAll(false);
+  if (!isNewDraftSite && !siteFormDirty && currentData) {
+    const s = currentData.sites.find((x) => x.id === editingSiteId);
+    if (s) $('sEnabled').checked = s.enabled;
+  }
+  setToast('已全部开启保活', 'ok');
+});
+
+$('btnDisableAll').addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'SET_ALL_SITES_ENABLED', enabled: false });
+  await loadAll(false);
+  if (!isNewDraftSite && !siteFormDirty && currentData) {
+    const s = currentData.sites.find((x) => x.id === editingSiteId);
+    if (s) $('sEnabled').checked = s.enabled;
+  }
+  setToast('已全部暂停保活', 'ok');
+});
+
+$('btnManualAll').addEventListener('click', async () => {
+  $('btnManualAll').disabled = true;
+  $('btnManualAll').textContent = '执行中...';
+  await chrome.runtime.sendMessage({ type: 'MANUAL_PING' });
+  $('btnManualAll').disabled = false;
+  $('btnManualAll').textContent = '全部手动保活';
+  await loadAll(false);
+  setToast('已触发全部在线站点的手动保活', 'ok');
+});
+
+$('btnOverviewAddSite').addEventListener('click', () => {
+  switchTab('sites', true);
+  startCreateNewSite(true);
+});
+
+// 概览卡片右上角开关变化事件
+$('overviewGrid').addEventListener('change', async (e) => {
+  const sw = e.target.closest('input[data-ov-switch]');
+  if (!sw) return;
+  const id = sw.dataset.ovSwitch;
+  await chrome.runtime.sendMessage({ type: 'TOGGLE_SITE', siteId: id, enabled: sw.checked });
+  await loadAll(false);
+  if (editingSiteId === id && !siteFormDirty) {
+    $('sEnabled').checked = sw.checked;
+  }
+});
+
+$('overviewGrid').addEventListener('click', async (e) => {
+  const pingBtn = e.target.closest('button[data-ov-ping]');
+  if (pingBtn) {
+    const id = pingBtn.dataset.ovPing;
+    pingBtn.disabled = true;
+    pingBtn.textContent = '执行中';
+    await chrome.runtime.sendMessage({ type: 'MANUAL_PING', siteId: id });
+    await loadAll(false);
+    setToast('单站点手动保活完成', 'ok');
+    return;
+  }
+  const sniffBtn = e.target.closest('button[data-ov-sniff]');
+  if (sniffBtn) {
+    snifferViewSiteId = sniffBtn.dataset.ovSniff;
+    switchTab('sniffer');
+    if (currentData) renderSniffer(currentData);
+    return;
+  }
+  const logBtn = e.target.closest('button[data-ov-logs]');
+  if (logBtn) {
+    selectedLogSiteId = logBtn.dataset.ovLogs;
+    switchTab('logs');
+    if (currentData) renderLogsTab(currentData);
+    return;
+  }
+  const editBtn = e.target.closest('button[data-ov-edit]');
+  if (editBtn && currentData) {
+    const target = currentData.sites.find((s) => s.id === editBtn.dataset.ovEdit);
+    if (target) {
+      populateSiteForm(target, false);
+      renderSiteSidebar(currentData.sites, false);
+      switchTab('sites', true);
+    }
+  }
+});
+
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-copy]');
+  if (!btn) return;
+  const text = btn.dataset.copy;
+  await navigator.clipboard.writeText(text);
+  const orig = btn.textContent;
+  btn.textContent = `已复制 ${text}`;
+  setTimeout(() => (btn.textContent = orig), 1400);
+});
+
+// ---------- 网站与接口管理事件 ----------
+[
+  'sName', 'sDomain', 'sEnabled', 'sPokeFrontend', 'sAutoSyncToken',
+  'sIdleMin', 'sIntervalMin', 'sNotifyMode', 'sMethod', 'sContentType',
+  'sEndpoint', 'sPostBody', 'sCustomHeaders', 'sExpiredKeywords'
+].forEach((id) => {
+  $(id).addEventListener('input', markSiteFormDirty);
+  $(id).addEventListener('change', markSiteFormDirty);
+});
+
+$('btnAddSite').addEventListener('click', () => startCreateNewSite(false));
+$('sMethod').addEventListener('change', () => {
+  toggleSitePostFields();
+  updateAdvSummary();
+});
+$('sIntervalMin').addEventListener('input', checkSiteIntervalWarn);
+
+$('btnReloadSyncedSite').addEventListener('click', () => {
+  if (!currentData || !editingSiteId) return;
+  const fresh = currentData.sites.find((s) => s.id === editingSiteId);
+  if (fresh) {
+    populateSiteForm(fresh, false);
+    $('sAdvancedBox').open = true;
+    setToast(`已载入「${fresh.name}」后台自动同步的最新参数`, 'ok');
+  }
+});
+
+$('btnDismissSyncedSite').addEventListener('click', () => {
+  if (currentData && editingSiteId) {
+    const summary = currentData.siteSummaries.find((x) => x.site.id === editingSiteId);
+    dismissedSyncAt = (summary && summary.lastTokenSyncAt) || Date.now();
+  }
+  $('tokenSyncBanner').classList.remove('show');
+});
+
+$('siteNavList').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-pick-site]');
+  if (!btn || !currentData) return;
+  if (btn.dataset.pickSite === editingSiteId && !isNewDraftSite) return;
+  if (!confirmDiscardIfDirty()) return;
+  const site = currentData.sites.find((s) => s.id === btn.dataset.pickSite);
+  if (site) {
+    populateSiteForm(site, false);
+    renderSiteSidebar(currentData.sites, false);
+  }
+});
+
+$('btnSaveSite').addEventListener('click', async () => {
+  try {
+    const site = readSiteForm();
+    const granted = await requestDomainPermission(site.domain);
+    const resp = await chrome.runtime.sendMessage({ type: 'SAVE_SITE', site });
+    if (resp && resp.site) {
+      populateSiteForm(resp.site, false);
+    }
+    await loadAll(false);
+    if (!granted) {
+      setToast(`「${site.name}」已保存，但域名 ${site.domain} 未获得浏览器授权，请再次保存并点击允许。`, 'err');
+    } else {
+      setToast(`已保存「${site.name}」配置（${new Date().toLocaleTimeString()}）`, 'ok');
+    }
+  } catch (err) {
+    setToast(err.message || '保存失败', 'err');
+  }
+});
+
+$('btnTestSite').addEventListener('click', async () => {
+  try {
+    const siteCfg = readSiteForm();
+    const granted = await requestDomainPermission(siteCfg.domain);
+    if (!granted) {
+      showTestBox('siteTestResult', false, `请先允许扩展访问域名 ${siteCfg.domain} 后再测试。`);
+      return;
+    }
+    await runEndpointTest('siteTestResult', siteCfg);
+  } catch (err) {
+    showTestBox('siteTestResult', false, err.message);
+  }
+});
+
+$('btnGoSniffSite').addEventListener('click', () => {
+  if (isNewDraftSite) return;
+  if (!confirmDiscardIfDirty()) return;
+  snifferViewSiteId = editingSiteId;
+  switchTab('sniffer', true);
+  if (currentData) renderSniffer(currentData);
+});
+
+$('btnDeleteSite').addEventListener('click', async () => {
+  if (isNewDraftSite || !editingSiteId || !currentData) return;
+  const site = currentData.sites.find((s) => s.id === editingSiteId);
+  const label = site ? `${site.name} (${site.domain})` : editingSiteId;
+  if (!confirm(`确认删除保活网站「${label}」及其独立日志？`)) return;
+  const resp = await chrome.runtime.sendMessage({ type: 'DELETE_SITE', siteId: editingSiteId });
+  editingSiteId = null;
+  isNewDraftSite = false;
+  siteFormDirty = false;
+  await loadAll(false);
+  if (resp && resp.sites && resp.sites.length > 0) {
+    populateSiteForm(resp.sites[0], false);
+    renderSiteSidebar(resp.sites, false);
+  }
+  setToast(`已删除网站「${label}」`, 'ok');
+});
+
+// ---------- 探测器事件 ----------
+$('snifferSiteSelect').addEventListener('change', () => {
+  snifferViewSiteId = $('snifferSiteSelect').value;
+  $('snifferTestResult').style.display = 'none';
+  if (currentData) renderSniffer(currentData);
+});
+
+$('btnStartSniff').addEventListener('click', async () => {
+  if (!snifferViewSiteId || !currentData) return;
+  const site = currentData.sites.find((s) => s.id === snifferViewSiteId);
+  if (site) {
+    const granted = await requestDomainPermission(site.domain);
+    if (!granted) {
+      setToast(`请先授权访问域名 ${site.domain}，否则无法探测该站点接口。`, 'err');
+      return;
+    }
+  }
+  const resp = await chrome.runtime.sendMessage({
+    type: 'START_SNIFFER',
+    siteId: snifferViewSiteId,
+    durationSec: 120
+  });
+  if (resp && !resp.ok && resp.error) {
+    setToast(resp.error, 'err');
+  } else {
+    setToast(`已开启「${site ? site.name : '目标网站'}」的 2 分钟接口探测`, 'ok');
+  }
+  await loadAll(false);
+});
+
+$('btnStopSniff').addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'STOP_SNIFFER' });
+  await loadAll(false);
+});
+
+$('btnClearSniff').addEventListener('click', async () => {
+  if (!snifferViewSiteId) return;
+  await chrome.runtime.sendMessage({ type: 'CLEAR_SNIFFER', siteId: snifferViewSiteId });
+  $('snifferTestResult').style.display = 'none';
+  await loadAll(false);
+});
+
+$('chkHideRisky').addEventListener('change', () => {
+  if (currentData) renderSniffer(currentData);
+});
+
+$('candidatesContainer').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn || !currentData || !currentData.sniffer || !snifferViewSiteId) return;
+  const site = currentData.sites.find((s) => s.id === snifferViewSiteId);
+  const list = (currentData.sniffer.candidatesBySite && currentData.sniffer.candidatesBySite[snifferViewSiteId]) || [];
+  const cand = list[Number(btn.dataset.idx)];
+  if (!site || !cand) return;
+
+  const updatedSite = {
+    ...site,
+    method: cand.method,
+    endpointPath: cand.pathWithQuery,
+    contentType: cand.contentType || 'application/json; charset=UTF-8',
+    postBody: cand.body || '{}',
+    customHeaders: cand.capturedHeaders || ''
+  };
+
+  if (btn.dataset.action === 'test-cand') {
+    await runEndpointTest('snifferTestResult', updatedSite, cand.origin);
+    return;
+  }
+
+  if (btn.dataset.action === 'adopt-cand') {
+    if (cand.level === 'risky') {
+      const ok = confirm('该接口名称或参数包含疑似写操作/退出关键字，确认仍要设为保活接口吗？建议优先选择「推荐只读候选」接口。');
+      if (!ok) return;
+    }
+    await chrome.runtime.sendMessage({ type: 'SAVE_SITE', site: updatedSite });
+    await chrome.runtime.sendMessage({ type: 'STOP_SNIFFER' });
+    if (editingSiteId === updatedSite.id) {
+      populateSiteForm(updatedSite, false);
+    }
+    await loadAll(false);
+    setToast(`已为「${updatedSite.name}」采用接口：${updatedSite.method} ${updatedSite.endpointPath}`, 'ok');
+  }
+});
+
+// ---------- 全局策略与备份事件 ----------
+$('btnTestNotif').addEventListener('click', async () => {
+  $('btnTestNotif').disabled = true;
+  $('btnTestNotif').textContent = '发送中...';
+  const resp = await chrome.runtime.sendMessage({ type: 'TEST_NOTIFICATION' });
+  $('btnTestNotif').disabled = false;
+  $('btnTestNotif').textContent = '发送测试通知';
+  if (resp && resp.ok) {
+    showTestBox(
+      'notifTestResult',
+      true,
+      `✅ 已成功向系统投递测试通知（Edge 权限：${resp.permission}）。\n如果 macOS 右上角仍未弹出横幅，请检查：\n1. macOS「系统设置 → 通知 → Microsoft Edge」开启“允许通知”并将提示样式设为“横幅”或“提醒”；\n2. 确认菜单栏右上角未开启“专注模式 / 勿扰模式”。`
+    );
+  } else {
+    showTestBox(
+      'notifTestResult',
+      false,
+      `❌ 通知发送失败（Edge 权限：${(resp && resp.permission) || 'unknown'}）：${(resp && resp.error) || '未知错误'}`
+    );
+  }
+});
+
+// 全局策略修改指示
+[
+  'gProtectDiscard', 'gNotifySuccess', 'gNotifyExpired',
+  'gTimeoutSec', 'gRetryMin', 'gMaxFailures',
+  'gLongRetryMin', 'gLogRetentionDays', 'gExpiredKeywords'
+].forEach((id) => {
+  const el = $(id);
+  if (!el) return;
+  const markGlobalDirty = () => {
+    const hint = $('globalBarHint');
+    if (hint) hint.innerHTML = '<span class="dirty-indicator">● 全局策略有未保存修改</span>';
+  };
+  el.addEventListener('input', markGlobalDirty);
+  el.addEventListener('change', markGlobalDirty);
+});
+
+$('btnSaveGlobal').addEventListener('click', async () => {
+  const payload = {
+    autoProtectDiscard: $('gProtectDiscard').checked,
+    notifyOnSuccess: $('gNotifySuccess').checked,
+    notifyOnExpired: $('gNotifyExpired').checked,
+    timeoutSec: Math.max(3, Math.min(60, Number($('gTimeoutSec').value) || 15)),
+    retryMin: Math.max(1, Math.min(30, Number($('gRetryMin').value) || 2)),
+    maxFailures: Math.max(1, Math.min(20, Number($('gMaxFailures').value) || 3)),
+    longRetryMin: Math.max(2, Math.min(60, Number($('gLongRetryMin').value) || 10)),
+    logRetentionDays: Math.max(1, Math.min(365, Number($('gLogRetentionDays').value) || 7)),
+    expiredKeywords: $('gExpiredKeywords').value.trim()
+  };
+  const resp = await chrome.runtime.sendMessage({ type: 'SAVE_GLOBAL', payload });
+  await loadAll(false);
+  const hint = $('globalBarHint');
+  if (hint) hint.textContent = `已保存（${new Date().toLocaleTimeString()}）`;
+  const prunedNote = resp && resp.removedLogs > 0 ? `（已清理 ${resp.removedLogs} 条过期日志）` : '';
+  setToast(`全局策略已保存${prunedNote}`, 'ok');
+});
+
+$('btnExportAll').addEventListener('click', () => {
+  if (!currentData) return;
+  const bundle = {
+    version: '2.4.0',
+    author: 'Juno',
+    exportedAt: new Date().toISOString(),
+    globalConfig: currentData.globalConfig,
+    sites: currentData.sites
+  };
+  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `keepalive-multisite-config-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  setToast('已导出多站点配置 JSON', 'ok');
+});
+
+$('btnImportAll').addEventListener('click', () => {
+  $('fileImportAll').value = '';
+  $('fileImportAll').click();
+});
+
+$('fileImportAll').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!parsed || !Array.isArray(parsed.sites)) {
+      throw new Error('JSON 文件格式不正确（缺少 sites 列表）');
+    }
+    await chrome.runtime.sendMessage({
+      type: 'IMPORT_ALL',
+      globalConfig: parsed.globalConfig || {},
+      sites: parsed.sites
+    });
+    editingSiteId = null;
+    isNewDraftSite = false;
+    siteFormDirty = false;
+    await loadAll(true);
+    setToast(`成功导入 ${parsed.sites.length} 个保活网站配置`, 'ok');
+  } catch (err) {
+    setToast(`导入失败：${err.message}`, 'err');
+  }
+});
+
+$('btnResetAll').addEventListener('click', async () => {
+  if (!confirm('确认恢复全部默认配置？（保留现有运行日志）')) return;
+  await chrome.runtime.sendMessage({ type: 'RESET_ALL' });
+  editingSiteId = null;
+  isNewDraftSite = false;
+  siteFormDirty = false;
+  await loadAll(true);
+  setToast('已恢复默认配置', 'ok');
+});
+
+// ---------- 分站点日志事件 ----------
+$('logSitePills').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-log-site]');
+  if (!btn || !currentData) return;
+  selectedLogSiteId = btn.dataset.logSite;
+  renderLogsTab(currentData);
+});
+
+$('logFilters').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-level]');
+  if (!btn || !currentData) return;
+  currentLogFilter = btn.dataset.level;
+  $('logFilters').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b === btn);
+  });
+  renderLogsTab(currentData);
+});
+
+$('logSearch').addEventListener('input', () => {
+  if (currentData) renderLogsTab(currentData);
+});
+
+$('btnClearLog').addEventListener('click', async () => {
+  if (!selectedLogSiteId) return;
+  await chrome.runtime.sendMessage({ type: 'CLEAR_LOGS', siteId: selectedLogSiteId });
+  await loadAll(false);
+});
+
+$('btnCopyLog').addEventListener('click', async () => {
+  if (!currentData) return;
+  const text = getSelectedLogs(currentData)
+    .map((l) => `[${fmtLogTime(l)}] ${l.host ? `[${l.host}] ` : ''}[${l.level}] ${l.message}`)
+    .join('\n');
+  await navigator.clipboard.writeText(text);
+  $('btnCopyLog').textContent = '已复制';
+  setTimeout(() => ($('btnCopyLog').textContent = '复制当前站点日志'), 1200);
+});
+
+$('btnExportLog').addEventListener('click', () => {
+  if (!currentData) return;
+  const site = currentData.sites.find((s) => s.id === selectedLogSiteId);
+  const slug = site ? site.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_') : 'system';
+  const text = getSelectedLogs(currentData)
+    .map((l) => `[${fmtLogTime(l)}] ${l.host ? `[${l.host}] ` : ''}[${l.level}] ${l.message}`)
+    .join('\n');
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `keepalive-${slug}-${new Date().toISOString().slice(0, 10)}.log`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.state || changes.sniffer || changes.sites || changes.globalConfig)) {
+    loadAll(false);
+  }
+});
+
+// 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
+async function bootstrap() {
+  const rawHash = (location.hash || '#overview').replace(/^#/, '');
+  const [tabPart, targetSiteId] = rawHash.split(':');
+  if (targetSiteId) {
+    if (tabPart === 'sites') editingSiteId = decodeURIComponent(targetSiteId);
+    if (tabPart === 'sniffer') snifferViewSiteId = decodeURIComponent(targetSiteId);
+    if (tabPart === 'logs') selectedLogSiteId = decodeURIComponent(targetSiteId);
+  }
+  switchTab(tabPart || 'overview', true);
+  await loadAll(true);
+}
+
+bootstrap();
+
+// 每秒轻量更新概览页的精确倒计时（几分几秒）
+setInterval(tickOverviewCountdowns, 1000);
