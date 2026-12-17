@@ -611,9 +611,10 @@
     @media (max-width: 820px) {
       .bento-sites { grid-template-columns: 1fr; }
     }
-    /* 清晰分层的多状态站点卡片（无突兀粗侧条，以柔和顶光、边框质感与层次区分 6 种状态） */
+    /* 清晰分层的多状态站点卡片（无突兀粗侧条，以柔和顶光、边框质感、层次与 3D 磁吸微倾区分状态） */
     .site-bento-card {
       position: relative;
+      overflow: hidden;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 18px;
@@ -623,7 +624,82 @@
       flex-direction: column;
       gap: 12px;
       cursor: grab;
-      transition: border-color 0.2s ease, opacity 0.22s ease, box-shadow 0.2s ease, transform 0.18s ease, background-color 0.2s ease;
+      will-change: transform;
+      backface-visibility: hidden;
+      --tilt-rx: 0deg;
+      --tilt-ry: 0deg;
+      --tilt-mx: 50%;
+      --tilt-my: 50%;
+      --tilt-sx: 0px;
+      --tilt-sy: 0px;
+      transform: perspective(1000px) rotateX(0deg) rotateY(0deg) translate3d(0, 0, 0);
+      transition:
+        border-color 0.2s ease,
+        opacity 0.22s ease,
+        box-shadow 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 0.2s ease;
+    }
+    .site-bento-card::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0;
+      background: radial-gradient(
+        380px circle at var(--tilt-mx) var(--tilt-my),
+        rgba(255, 255, 255, 0.48) 0%,
+        rgba(255, 255, 255, 0.14) 32%,
+        transparent 68%
+      );
+      transition: opacity 0.28s ease;
+    }
+    html[data-theme="dark"] .site-bento-card::after {
+      background: radial-gradient(
+        380px circle at var(--tilt-mx) var(--tilt-my),
+        rgba(255, 248, 236, 0.095) 0%,
+        rgba(255, 248, 236, 0.03) 34%,
+        transparent 68%
+      );
+    }
+    .site-bento-card.is-tilting {
+      transform:
+        perspective(1000px)
+        rotateX(var(--tilt-rx))
+        rotateY(var(--tilt-ry))
+        translate3d(0, -2px, 0)
+        scale3d(1.01, 1.01, 1.01);
+      box-shadow:
+        var(--tilt-sx) calc(14px + var(--tilt-sy)) 30px rgba(28, 25, 23, 0.095),
+        0 3px 8px rgba(28, 25, 23, 0.045);
+      transition:
+        border-color 0.2s ease,
+        opacity 0.22s ease,
+        box-shadow 0.12s ease-out,
+        transform 0.09s ease-out,
+        background-color 0.2s ease;
+    }
+    html[data-theme="dark"] .site-bento-card.is-tilting {
+      box-shadow:
+        var(--tilt-sx) calc(16px + var(--tilt-sy)) 34px rgba(0, 0, 0, 0.42),
+        0 3px 10px rgba(0, 0, 0, 0.26);
+    }
+    .site-bento-card.is-tilting::after {
+      opacity: 1;
+    }
+    .site-bento-card.state-paused.is-tilting::after,
+    .site-bento-card.state-unopened.is-tilting::after {
+      opacity: 0.55;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .site-bento-card.is-tilting {
+        transform: none;
+      }
+      .site-bento-card::after {
+        display: none;
+      }
     }
     .site-bento-card:active { cursor: grabbing; }
     .site-bento-card:hover {
@@ -712,9 +788,12 @@
     /* 拖动排序视觉反馈 */
     .site-bento-card.is-dragging {
       opacity: 0.38 !important;
-      transform: scale(0.985);
+      transform: scale(0.985) !important;
       border: 1.5px dashed var(--sage) !important;
       box-shadow: none !important;
+    }
+    .site-bento-card.is-dragging::after {
+      opacity: 0 !important;
     }
     .drag-hint {
       font-family: var(--font-sans);

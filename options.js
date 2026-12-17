@@ -1263,11 +1263,74 @@ function clearPulseWave() {
   if (tip) tip.classList.remove('show');
 }
 
+let activeTiltCard = null;
+let tiltRafId = 0;
+let pendingTiltEvent = null;
+
+function resetCardTilt(card) {
+  if (!card) return;
+  card.classList.remove('is-tilting');
+  card.style.removeProperty('--tilt-rx');
+  card.style.removeProperty('--tilt-ry');
+  card.style.removeProperty('--tilt-mx');
+  card.style.removeProperty('--tilt-my');
+  card.style.removeProperty('--tilt-sx');
+  card.style.removeProperty('--tilt-sy');
+  if (activeTiltCard === card) activeTiltCard = null;
+}
+
+function applyCardTiltFrame() {
+  tiltRafId = 0;
+  if (!pendingTiltEvent || isDraggingCard) return;
+  const { card, clientX, clientY } = pendingTiltEvent;
+  pendingTiltEvent = null;
+  if (!card || !card.isConnected) return;
+
+  const rect = card.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+
+  const px = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const py = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+  const isMuted = card.classList.contains('state-paused') || card.classList.contains('state-unopened');
+  const maxY = isMuted ? 3.0 : 4.6;
+  const maxX = isMuted ? 2.6 : 4.2;
+
+  // 物理微压感：鼠标靠近哪一角，那一角顺势轻沉，对角微抬，同时投射反向柔和阴影与高光
+  const ry = (px - 0.5) * 2 * maxY;
+  const rx = (0.5 - py) * 2 * maxX;
+  const sx = -ry * 2.2;
+  const sy = rx * 2.0;
+
+  card.classList.add('is-tilting');
+  card.style.setProperty('--tilt-rx', `${rx.toFixed(2)}deg`);
+  card.style.setProperty('--tilt-ry', `${ry.toFixed(2)}deg`);
+  card.style.setProperty('--tilt-mx', `${(px * 100).toFixed(1)}%`);
+  card.style.setProperty('--tilt-my', `${(py * 100).toFixed(1)}%`);
+  card.style.setProperty('--tilt-sx', `${sx.toFixed(1)}px`);
+  card.style.setProperty('--tilt-sy', `${sy.toFixed(1)}px`);
+}
+
 $('overviewGrid').addEventListener('mousemove', (e) => {
   if (isDraggingCard) {
     clearPulseWave();
+    resetCardTilt(activeTiltCard);
     return;
   }
+
+  // 1) Bento 卡片 3D 磁吸微倾 + 随动高光
+  const card = e.target.closest('.site-bento-card[data-site-id]');
+  if (activeTiltCard && activeTiltCard !== card) {
+    resetCardTilt(activeTiltCard);
+  }
+  if (card) {
+    activeTiltCard = card;
+    pendingTiltEvent = { card, clientX: e.clientX, clientY: e.clientY };
+    if (!tiltRafId) {
+      tiltRafId = requestAnimationFrame(applyCardTiltFrame);
+    }
+  }
+
+  // 2) 最近 16 次脉搏条聚光波浪 + Tooltip
   const container = e.target.closest('.pulse-bars');
   if (!container) {
     if (activePulseContainer) clearPulseWave();
@@ -1305,7 +1368,15 @@ $('overviewGrid').addEventListener('mousemove', (e) => {
   }
 });
 
-$('overviewGrid').addEventListener('mouseleave', clearPulseWave);
+$('overviewGrid').addEventListener('mouseleave', () => {
+  clearPulseWave();
+  if (tiltRafId) {
+    cancelAnimationFrame(tiltRafId);
+    tiltRafId = 0;
+  }
+  pendingTiltEvent = null;
+  resetCardTilt(activeTiltCard);
+});
 
 // 概览页 Bento 卡片上下左右拖拽排序（与弹窗实时同步）
 $('overviewGrid').addEventListener('mousedown', (e) => {
@@ -1320,6 +1391,8 @@ $('overviewGrid').addEventListener('dragstart', (e) => {
   }
   isDraggingCard = true;
   draggedCardEl = card;
+  resetCardTilt(activeTiltCard);
+  resetCardTilt(card);
   const tip = $('sparkTooltip');
   if (tip) tip.classList.remove('show');
   if (e.dataTransfer) {
