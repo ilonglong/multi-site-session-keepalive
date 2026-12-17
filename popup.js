@@ -259,11 +259,11 @@ function renderSitesAndLogContext() {
           <div class="site-meta">${statusText} · 操作：${fmtAgo(item.lastActivity)} · 续期：${fmtAgo(item.lastSuccess)}</div>
         </div>
         <div class="site-row-btns">
-          <button class="${openBtnClass}" data-open-site="${escapeHtml(s.id)}" ${!canOpen ? 'disabled' : ''} title="${escapeHtml(openTitle)}">打开</button>
           <label class="popup-switch" title="${s.enabled ? '保活已开启（点击暂停）' : '保活已暂停（点击开启）'}">
             <input type="checkbox" data-toggle-site="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} aria-label="${escapeHtml(s.name)}保活开关" />
             <span class="popup-switch-track"></span>
           </label>
+          <button class="${openBtnClass}" data-open-site="${escapeHtml(s.id)}" ${!canOpen ? 'disabled' : ''} title="${escapeHtml(openTitle)}">打开网页</button>
           <button class="xs" data-edit-site="${escapeHtml(s.id)}" title="直达该网站设置页">编辑</button>
         </div>
       </div>`;
@@ -321,8 +321,8 @@ async function refreshUI() {
   $('btnEnableAll').disabled = !sites || sites.length === 0 || enabledCount === sites.length;
   $('btnDisableAll').disabled = !sites || sites.length === 0 || enabledCount === 0;
 
-  // 会话失效一键打开重登条
-  const expiredItems = (siteSummaries || []).filter((x) => x.expired);
+  // 会话失效一键打开重登条（仅统计已开启保活的站点）
+  const expiredItems = (siteSummaries || []).filter((x) => x.site && x.site.enabled && x.expired);
   const expBar = $('popupExpiredBanner');
   if (expBar) {
     if (expiredItems.length > 0) {

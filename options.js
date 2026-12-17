@@ -634,8 +634,8 @@ function renderHeaderAndOverview(data) {
     }
   }
 
-  // 会话失效一键打开重登条
-  const expiredItems = siteSummaries.filter((x) => x.expired);
+  // 会话失效一键打开重登条（仅统计已开启保活的站点）
+  const expiredItems = siteSummaries.filter((x) => x.site && x.site.enabled && x.expired);
   const expBanner = $('expiredBanner');
   if (expBanner) {
     if (expiredItems.length > 0) {

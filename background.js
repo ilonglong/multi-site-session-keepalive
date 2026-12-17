@@ -1834,7 +1834,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'OPEN_EXPIRED_SITES') {
-      const expiredSites = sites.filter((s) => !!state.expiredBySite[s.id]);
+      const expiredSites = sites.filter((s) => s.enabled && !!state.expiredBySite[s.id]);
       if (expiredSites.length === 0) {
         sendResponse({ ok: true, opened: 0, focused: 0 });
         return;
