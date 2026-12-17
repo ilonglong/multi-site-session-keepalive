@@ -17,7 +17,8 @@
     "tabs",
     "webRequest",
     "scripting",
-    "notifications"
+    "notifications",
+    "favicon"
   ],
   "host_permissions": [
     "https://*.kdgalaxy.com/*"

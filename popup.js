@@ -97,6 +97,43 @@ function renderLogs() {
       }).join('');
 }
 
+function renderPopupFaviconHtml(site, cachedFavIconUrl, dotClass) {
+  const cached = String(cachedFavIconUrl || '').trim();
+  const pageUrl = (site && site.siteUrl) || (site && site.domain && !site.domain.startsWith('*.') ? `https://${site.domain}` : '');
+  const chromeFav = pageUrl
+    ? chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=32`)
+    : '';
+  const primary = cached || chromeFav;
+  const fallback = cached ? chromeFav : '';
+  const initial = String((site && (site.name || site.domain)) || '站').trim().charAt(0).toUpperCase() || '站';
+
+  if (!primary) {
+    return `<span class="site-fav is-fallback" aria-hidden="true">
+      <span class="site-fav-fb">${escapeHtml(initial)}</span>
+      <span class="dot ${dotClass}"></span>
+    </span>`;
+  }
+  const fbAttr = fallback ? ` data-fallback-src="${escapeHtml(fallback)}"` : '';
+  return `<span class="site-fav" aria-hidden="true">
+    <img class="popup-fav-img" src="${escapeHtml(primary)}"${fbAttr} alt="" />
+    <span class="site-fav-fb">${escapeHtml(initial)}</span>
+    <span class="dot ${dotClass}"></span>
+  </span>`;
+}
+
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.classList.contains('popup-fav-img')) return;
+  if (img.dataset.fallbackSrc) {
+    const next = img.dataset.fallbackSrc;
+    delete img.dataset.fallbackSrc;
+    img.src = next;
+    return;
+  }
+  const wrap = img.closest('.site-fav');
+  if (wrap) wrap.classList.add('is-fallback');
+}, true);
+
 function renderEnvPillHtml(tag) {
   const t = String(tag || '').trim();
   if (!t) return '';
@@ -156,13 +193,10 @@ function renderSitesAndLogContext() {
         ? '通配符域名无固定入口地址'
         : (item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${s.siteUrl || s.domain}`);
 
-      return `<div class="site-row ${rowStateClass} ${isSelected ? 'selected' : ''}" draggable="true" data-select-site="${escapeHtml(s.id)}">
-        <span class="row-grip" title="按住拖动可调整排序（与设置页同步）" aria-hidden="true">
-          <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg>
-        </span>
+      return `<div class="site-row ${rowStateClass} ${isSelected ? 'selected' : ''}" draggable="true" data-select-site="${escapeHtml(s.id)}" title="点击查看日志 · 按住拖动调整排序">
+        ${renderPopupFaviconHtml(s, item.favIconUrl, dotClass)}
         <div class="site-main">
           <div class="site-name-line">
-            <span class="dot ${dotClass}"></span>
             <span class="site-name">${escapeHtml(s.name)}</span>
             ${renderEnvPillHtml(s.envTag)}
             <span class="site-domain" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.domain)}</span>

@@ -330,6 +330,7 @@ async function loadData() {
     dailyStats,
     dailyStatsBySite,
     recentPulsesBySite: rawState.recentPulsesBySite || {},
+    favIconBySite: rawState.favIconBySite || {},
     lastTickAt: Number(rawState.lastTickAt) || 0,
     wakeCooldownUntil: Number(rawState.wakeCooldownUntil) || 0,
     inQuietHoursLogged: !!rawState.inQuietHoursLogged
@@ -974,13 +975,28 @@ async function findTabsBySite(sites, autoProtectDiscard = true) {
     }
 
     if (!bySiteId.has(site.id)) {
-      bySiteId.set(site.id, { site, tabs: [], origins: new Set() });
+      bySiteId.set(site.id, { site, tabs: [], origins: new Set(), favIconUrl: '' });
     }
     const entry = bySiteId.get(site.id);
     entry.tabs.push(tab);
     entry.origins.add(u.origin);
+    if (!entry.favIconUrl && tab.favIconUrl && /^(https?:|data:image\/)/i.test(tab.favIconUrl)) {
+      entry.favIconUrl = tab.favIconUrl;
+    }
   }
   return bySiteId;
+}
+
+function syncFavIconsFromTabs(state, bySiteId) {
+  let changed = false;
+  if (!state.favIconBySite) state.favIconBySite = {};
+  for (const [siteId, entry] of bySiteId.entries()) {
+    if (entry.favIconUrl && state.favIconBySite[siteId] !== entry.favIconUrl) {
+      state.favIconBySite[siteId] = entry.favIconUrl;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // ---------- 判定响应是否已失效（黑名单 + 可选成功白名单防假 200） ----------
@@ -1255,6 +1271,7 @@ async function runCycle(isManual = false, onlySiteId = null) {
 
     const sniffing = sniffer.activeUntil > now;
     const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+    syncFavIconsFromTabs(state, bySiteId);
 
     if (!isManual) {
       // 检测系统休眠恢复：设置 15 秒网络稳定缓冲期，避免 Power Nap 瞬间假报错
@@ -1717,6 +1734,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await saveState(state);
       }
       const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+      const favChanged = syncFavIconsFromTabs(state, bySiteId);
+      if (favChanged) {
+        await saveState(state);
+      }
       const inQuietHours = !isWithinWorkHours(globalConfig);
       await refreshActionIconUI(sites, state, bySiteId, sniffer.activeUntil > Date.now(), globalConfig);
       const notificationPermission = await getNotificationPermissionLevel();
@@ -1741,7 +1762,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           dailyFail: ds.fail || 0,
           lastLatencyMs: ds.lastLatencyMs || 0,
           lastTokenSyncAt: state.lastTokenSyncAtBySite[site.id] || 0,
-          recentPulses: state.recentPulsesBySite[site.id] || []
+          recentPulses: state.recentPulsesBySite[site.id] || [],
+          favIconUrl: (entry && entry.favIconUrl) || (state.favIconBySite && state.favIconBySite[site.id]) || ''
         };
       });
       sendResponse({
@@ -1965,6 +1987,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       delete state.lastTokenSyncAtBySite[msg.siteId];
       delete state.dailyStatsBySite[msg.siteId];
       delete state.recentPulsesBySite[msg.siteId];
+      if (state.favIconBySite) delete state.favIconBySite[msg.siteId];
       delete state.logsBySite[msg.siteId];
       if (sniffer.candidatesBySite) delete sniffer.candidatesBySite[msg.siteId];
       if (sniffer.targetSiteId === msg.siteId) {

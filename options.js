@@ -45,6 +45,88 @@ let isDraggingCard = false;
 let dragBlockedByControl = false;
 let draggedCardEl = null;
 let lastCardSwapAt = 0;
+let isDraggingSidebar = false;
+let draggedSidebarEl = null;
+let lastSidebarSwapAt = 0;
+
+// ---------- 网站 Favicon 解析与零破图回退 ----------
+function getSiteFaviconSrc(site, cachedFavIconUrl = '') {
+  const cached = String(cachedFavIconUrl || '').trim();
+  const pageUrl = (site && site.siteUrl) || (site && site.domain && !site.domain.startsWith('*.') ? `https://${site.domain}` : '');
+  const chromeFav = pageUrl
+    ? chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=32`)
+    : '';
+  if (cached) {
+    return { primary: cached, fallback: chromeFav };
+  }
+  return { primary: chromeFav, fallback: '' };
+}
+
+function getSiteInitial(site) {
+  const label = String((site && (site.name || site.domain)) || '站').trim();
+  return label ? label.charAt(0).toUpperCase() : '站';
+}
+
+function getCachedFavIconForSite(siteId) {
+  if (!currentData || !Array.isArray(currentData.siteSummaries)) return '';
+  const found = currentData.siteSummaries.find((x) => x.site && x.site.id === siteId);
+  return (found && found.favIconUrl) || '';
+}
+
+function renderFaviconHtml(site, { sizeClass = '', cachedFavIconUrl = '', statusDot = '' } = {}) {
+  const { primary, fallback } = getSiteFaviconSrc(site, cachedFavIconUrl);
+  const initial = getSiteInitial(site);
+  const dotHtml = statusDot ? `<span class="fav-status-dot ${statusDot}"></span>` : '';
+  if (!primary) {
+    return `<span class="site-favicon ${sizeClass} is-fallback" aria-hidden="true">
+      <span class="site-favicon-fallback">${escapeHtml(initial)}</span>
+      ${dotHtml}
+    </span>`;
+  }
+  const fbAttr = fallback ? ` data-fallback-src="${escapeHtml(fallback)}"` : '';
+  return `<span class="site-favicon ${sizeClass}" aria-hidden="true">
+    <img class="site-fav-img" src="${escapeHtml(primary)}"${fbAttr} alt="" />
+    <span class="site-favicon-fallback">${escapeHtml(initial)}</span>
+    ${dotHtml}
+  </span>`;
+}
+
+function updateEditorFavicon(site, cachedFavIconUrl = '') {
+  const wrap = $('siteEditorFavicon');
+  if (!wrap) return;
+  const img = wrap.querySelector('img');
+  const fb = wrap.querySelector('.site-favicon-fallback');
+  const initial = getSiteInitial(site);
+  if (fb) fb.textContent = initial;
+  const { primary, fallback } = getSiteFaviconSrc(site, cachedFavIconUrl);
+  if (!primary || !img) {
+    wrap.classList.add('is-fallback');
+    if (img) {
+      img.removeAttribute('src');
+      delete img.dataset.fallbackSrc;
+    }
+    return;
+  }
+  wrap.classList.remove('is-fallback');
+  img.className = 'site-fav-img';
+  if (fallback) img.dataset.fallbackSrc = fallback;
+  else delete img.dataset.fallbackSrc;
+  img.src = primary;
+}
+
+// MV3 CSP 安全：全局捕获 favicon 加载失败并静默切到备用源或首字母徽标
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.classList.contains('site-fav-img')) return;
+  if (img.dataset.fallbackSrc) {
+    const next = img.dataset.fallbackSrc;
+    delete img.dataset.fallbackSrc;
+    img.src = next;
+    return;
+  }
+  const wrap = img.closest('.site-favicon');
+  if (wrap) wrap.classList.add('is-fallback');
+}, true);
 
 const THEME_ICONS = {
   auto: '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
@@ -499,9 +581,9 @@ function renderHeaderAndOverview(data) {
   const okCnt = (dailyStats && dailyStats.success) || 0;
   const failCnt = (dailyStats && dailyStats.fail) || 0;
   const totalCnt = okCnt + failCnt;
-  $('sumSites').textContent = `${enabledSitesCount} / ${sites.length}`;
+  $('sumSites').innerHTML = `${enabledSitesCount}<span class="sum-unit">/ ${sites.length}</span>`;
   $('sumTabs').textContent = String(openTabsTotal);
-  $('sumToday').textContent = `${okCnt} 次`;
+  $('sumToday').innerHTML = `${okCnt}<span class="sum-unit">次</span>`;
   $('sumRate').textContent = totalCnt > 0 ? `${Math.round((okCnt / totalCnt) * 100)}%` : '--';
 
   // 各网站专属实时保活总览卡片（开关在右上角，底部胶囊保持简洁）
@@ -559,9 +641,7 @@ function renderHeaderAndOverview(data) {
       return `<div class="site-bento-card ${cardStateClass}" draggable="true" data-site-id="${escapeHtml(s.id)}">
         <div class="site-bento-head">
           <div class="site-bento-top">
-            <span class="drag-grip" title="按住拖动可上下左右调整排序（与弹窗同步）" aria-hidden="true">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg>
-            </span>
+            ${renderFaviconHtml(s, { cachedFavIconUrl: item.favIconUrl })}
             <span class="site-bento-name">${escapeHtml(s.name)}</span>
             ${envTagHtml}
             <span class="halo-dot ${haloClass}"></span>
@@ -670,6 +750,7 @@ function populateSiteForm(site, isNew = false) {
   dismissedSyncAt = 0;
 
   $('siteEditorTitle').textContent = isNew ? '新增保活网站（未保存）' : (site.name || '未命名网站');
+  updateEditorFavicon(site, isNew ? '' : getCachedFavIconForSite(site.id));
   $('btnDeleteSite').disabled = isNew;
   $('btnGoSniffSite').disabled = isNew;
   $('tokenSyncBanner').classList.remove('show');
@@ -770,22 +851,21 @@ function renderSiteSidebar(sites, forceRepopulate = false) {
     if (found) populateSiteForm(found, false);
   }
 
-  $('siteNavList').innerHTML = sites.map((s, idx) => {
+  $('siteNavList').innerHTML = sites.map((s) => {
     const active = !isNewDraftSite && s.id === editingSiteId;
-    const isFirst = idx === 0;
-    const isLast = idx === sites.length - 1;
-    return `<div class="site-nav-item ${active ? 'active' : ''}" data-pick-site="${escapeHtml(s.id)}" role="button" tabindex="0">
+    const favHtml = renderFaviconHtml(s, {
+      sizeClass: 'fav-sm',
+      cachedFavIconUrl: getCachedFavIconForSite(s.id),
+      statusDot: s.enabled ? 'dot-on' : 'dot-off'
+    });
+    return `<div class="site-nav-item ${active ? 'active' : ''}" draggable="true" data-pick-site="${escapeHtml(s.id)}" role="button" tabindex="0" title="点击编辑 · 按住拖动可调整顺序">
+      ${favHtml}
       <div class="site-nav-main">
         <div class="site-nav-name">
-          <span class="dot ${s.enabled ? 'dot-on' : 'dot-off'}"></span>
-          <span>${escapeHtml(s.name)}</span>
+          <span class="site-nav-name-text">${escapeHtml(s.name)}</span>
           ${renderEnvTagHtml(s.envTag)}
         </div>
         <div class="site-nav-dom">${escapeHtml(s.domain)}</div>
-      </div>
-      <div class="site-reorder-btns">
-        <button type="button" class="reorder-btn" data-reorder-site="${escapeHtml(s.id)}" data-dir="up" ${isFirst ? 'disabled' : ''} title="上移排序">↑</button>
-        <button type="button" class="reorder-btn" data-reorder-site="${escapeHtml(s.id)}" data-dir="down" ${isLast ? 'disabled' : ''} title="下移排序">↓</button>
       </div>
     </div>`;
   }).join('');
@@ -1269,18 +1349,7 @@ $('btnDismissSyncedSite').addEventListener('click', () => {
   $('tokenSyncBanner').classList.remove('show');
 });
 
-$('siteNavList').addEventListener('click', async (e) => {
-  const reorderBtn = e.target.closest('button[data-reorder-site]');
-  if (reorderBtn) {
-    e.stopPropagation();
-    await chrome.runtime.sendMessage({
-      type: 'REORDER_SITE',
-      siteId: reorderBtn.dataset.reorderSite,
-      direction: reorderBtn.dataset.dir
-    });
-    await loadAll(false);
-    return;
-  }
+$('siteNavList').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-pick-site]');
   if (!btn || !currentData) return;
   if (btn.dataset.pickSite === editingSiteId && !isNewDraftSite) return;
@@ -1290,6 +1359,75 @@ $('siteNavList').addEventListener('click', async (e) => {
     populateSiteForm(site, false);
     renderSiteSidebar(currentData.sites, false);
   }
+});
+
+// 网站管理侧边栏直接拖拽排序（与概览页及弹窗实时同步）
+$('siteNavList').addEventListener('dragstart', (e) => {
+  const item = e.target.closest('.site-nav-item[data-pick-site]');
+  if (!item) return;
+  isDraggingSidebar = true;
+  draggedSidebarEl = item;
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', item.dataset.pickSite || '');
+  }
+  requestAnimationFrame(() => {
+    if (draggedSidebarEl) draggedSidebarEl.classList.add('is-dragging');
+  });
+});
+
+$('siteNavList').addEventListener('dragover', (e) => {
+  if (!isDraggingSidebar || !draggedSidebarEl) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+  const target = e.target.closest('.site-nav-item[data-pick-site]');
+  if (!target || target === draggedSidebarEl) return;
+
+  const now = Date.now();
+  if (now - lastSidebarSwapAt < 70) return;
+
+  const rect = target.getBoundingClientRect();
+  const insertAfter = e.clientY > rect.top + rect.height / 2;
+  lastSidebarSwapAt = now;
+  if (insertAfter) {
+    target.after(draggedSidebarEl);
+  } else {
+    target.before(draggedSidebarEl);
+  }
+});
+
+$('siteNavList').addEventListener('drop', (e) => {
+  if (isDraggingSidebar) e.preventDefault();
+});
+
+$('siteNavList').addEventListener('dragend', async () => {
+  if (!isDraggingSidebar) return;
+  if (draggedSidebarEl) draggedSidebarEl.classList.remove('is-dragging');
+  const orderedIds = Array.from($('siteNavList').querySelectorAll('.site-nav-item[data-pick-site]'))
+    .map((el) => el.dataset.pickSite)
+    .filter(Boolean);
+  isDraggingSidebar = false;
+  draggedSidebarEl = null;
+
+  const prevIds = (currentData && currentData.sites ? currentData.sites : []).map((s) => s.id);
+  const changed = orderedIds.length === prevIds.length && orderedIds.some((id, i) => id !== prevIds[i]);
+  if (changed) {
+    await chrome.runtime.sendMessage({ type: 'REORDER_SITES_ORDER', orderedIds });
+    await loadAll(false);
+    setToast('已更新站点排序（设置页与弹窗已同步）', 'ok');
+  }
+});
+
+// 输入网址或名称时实时预览右侧详情 Favicon
+['sName', 'sDomain'].forEach((id) => {
+  $(id).addEventListener('input', () => {
+    const parsed = parseSiteAddress($('sDomain').value);
+    updateEditorFavicon(
+      { name: $('sName').value.trim(), domain: parsed.domain, siteUrl: parsed.siteUrl },
+      isNewDraftSite ? '' : getCachedFavIconForSite(editingSiteId)
+    );
+  });
 });
 
 $('btnSaveSite').addEventListener('click', async () => {
@@ -1618,7 +1756,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.uiTheme) {
       applyThemeMode(changes.uiTheme.newValue || 'auto');
     }
-    if (!isDraggingCard && (changes.state || changes.sniffer || changes.sites || changes.globalConfig)) {
+    if (!isDraggingCard && !isDraggingSidebar && (changes.state || changes.sniffer || changes.sites || changes.globalConfig)) {
       loadAll(false);
     }
   }
