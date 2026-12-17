@@ -1498,6 +1498,144 @@
       width: 14px;
       height: 14px;
     }
+
+    /* 按站点选择导出面板 */
+    .export-picker {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+    .export-picker-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .export-picker-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .export-count-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      background: var(--sage-soft);
+      color: var(--sage);
+      border: 1px solid var(--sage-border);
+    }
+    .export-count-pill.is-empty {
+      background: var(--bg-track);
+      color: var(--ink-muted);
+      border-color: var(--border);
+    }
+    .export-picker-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .export-picker-actions .link-btn {
+      background: transparent;
+      border: none;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .export-picker-actions .link-btn:hover {
+      background: var(--sage-soft);
+      color: var(--sage);
+    }
+    .export-site-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 680px) {
+      .export-site-grid { grid-template-columns: 1fr; }
+    }
+    .export-site-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: transparent;
+      cursor: pointer;
+      opacity: 0.72;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+      min-width: 0;
+    }
+    .export-site-item:hover {
+      opacity: 0.96;
+      border-color: var(--border-strong);
+    }
+    .export-site-item.is-checked {
+      opacity: 1;
+      background: var(--surface);
+      border-color: var(--sage-border);
+      box-shadow: 0 1px 3px rgba(31, 92, 75, 0.06);
+    }
+    .export-site-item input[type="checkbox"] {
+      accent-color: var(--sage);
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      margin: 0;
+      cursor: pointer;
+    }
+    .export-site-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .export-site-name-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .export-site-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .export-site-paused {
+      font-size: 10px;
+      padding: 0 5px;
+      line-height: 15px;
+      border-radius: 999px;
+      background: var(--bg-track);
+      color: var(--ink-muted);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .export-site-domain {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
     .name-tag-grid {
       display: grid;
       grid-template-columns: 1fr 120px;
@@ -2267,7 +2405,23 @@
 
       <div class="card">
         <h2>全部配置备份与重置</h2>
-        <p class="desc">导出或导入所有网站和全局参数（默认开启自动脱敏，清空个人 Token、用户标识、签名及加密载荷，保留字段结构便于同事导入后自动同步新 Token）。</p>
+        <p class="desc">可按需勾选要导出的网站（便于只把公司公共系统分享给同事），或导入完整/部分配置 JSON；默认开启自动脱敏，清空个人 Token、用户标识、签名及加密载荷，保留字段结构便于同事导入后自动同步新 Token。</p>
+        <div class="export-picker">
+          <div class="export-picker-head">
+            <div class="export-picker-title">
+              <span>选择要导出的网站</span>
+              <span id="exportSelectedCount" class="export-count-pill">已选 0 / 0</span>
+            </div>
+            <div class="export-picker-actions">
+              <button type="button" id="btnExportSelectAll" class="link-btn">全选</button>
+              <span class="cap-sep">·</span>
+              <button type="button" id="btnExportSelectEnabled" class="link-btn">仅选已启用</button>
+              <span class="cap-sep">·</span>
+              <button type="button" id="btnExportSelectNone" class="link-btn">清空</button>
+            </div>
+          </div>
+          <div id="exportSiteList" class="export-site-grid"></div>
+        </div>
         <div style="margin-bottom:12px;">
           <label class="inline-check">
             <input id="chkSanitizeExport" type="checkbox" checked />

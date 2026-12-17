@@ -1108,6 +1108,80 @@ function fillGlobalForm(g) {
   $('gExpiredKeywords').value = g.expiredKeywords || '';
 }
 
+const exportSelectedSiteIds = new Set();
+const exportKnownSiteIds = new Set();
+
+function updateExportPickerSummary() {
+  const sites = (currentData && currentData.sites) || [];
+  const total = sites.length;
+  const selected = sites.filter((s) => exportSelectedSiteIds.has(s.id)).length;
+  const pill = $('exportSelectedCount');
+  if (pill) {
+    pill.textContent = `已选 ${selected} / ${total}`;
+    pill.classList.toggle('is-empty', selected === 0);
+  }
+  const btn = $('btnExportAll');
+  if (btn) {
+    btn.disabled = selected === 0;
+    if (selected === 0) {
+      btn.textContent = '请先勾选网站';
+    } else if (selected === total) {
+      btn.textContent = `导出全部配置 (${total} 个网站)`;
+    } else {
+      btn.textContent = `导出所选配置 (${selected}/${total} 个网站)`;
+    }
+  }
+}
+
+function renderExportSitePicker(data) {
+  const listEl = $('exportSiteList');
+  if (!listEl) return;
+  const sites = (data && data.sites) || [];
+  const favMap = new Map(((data && data.siteSummaries) || []).map((x) => [x.site.id, x.favIconUrl || '']));
+  const currentIds = new Set(sites.map((s) => s.id));
+
+  // 清理已删除站点，新增站点默认勾选
+  for (const id of Array.from(exportSelectedSiteIds)) {
+    if (!currentIds.has(id)) exportSelectedSiteIds.delete(id);
+  }
+  for (const id of Array.from(exportKnownSiteIds)) {
+    if (!currentIds.has(id)) exportKnownSiteIds.delete(id);
+  }
+  for (const s of sites) {
+    if (!exportKnownSiteIds.has(s.id)) {
+      exportKnownSiteIds.add(s.id);
+      exportSelectedSiteIds.add(s.id);
+    }
+  }
+
+  if (sites.length === 0) {
+    listEl.innerHTML = '<div class="muted">暂无可导出的网站。</div>';
+    updateExportPickerSummary();
+    return;
+  }
+
+  listEl.innerHTML = sites.map((s) => {
+    const checked = exportSelectedSiteIds.has(s.id);
+    const favHtml = renderFaviconHtml(s, { sizeClass: 'sm', cachedFavIconUrl: favMap.get(s.id) || '' });
+    const envHtml = renderEnvTagHtml(s.envTag);
+    const pausedHtml = !s.enabled ? '<span class="export-site-paused">已暂停</span>' : '';
+    return `<label class="export-site-item ${checked ? 'is-checked' : ''}" data-export-row="${escapeHtml(s.id)}">
+      <input type="checkbox" data-export-site="${escapeHtml(s.id)}" ${checked ? 'checked' : ''} />
+      ${favHtml}
+      <div class="export-site-info">
+        <div class="export-site-name-row">
+          <span class="export-site-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+          ${envHtml}
+          ${pausedHtml}
+        </div>
+        <div class="export-site-domain" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.domain)}</div>
+      </div>
+    </label>`;
+  }).join('');
+
+  updateExportPickerSummary();
+}
+
 // ---------- 渲染：页签 5（分站点独立日志） ----------
 function getSelectedLogs(data) {
   if (!data) return [];
@@ -1162,6 +1236,7 @@ async function loadAll(initForms = false) {
   if (initForms) {
     fillGlobalForm(data.globalConfig);
   }
+  renderExportSitePicker(data);
   renderLogsTab(data);
   // 徽章数字变动可能改变页签宽度，轻量校准滑动指示器
   requestAnimationFrame(() => updateTabSlider(false));
@@ -1870,12 +1945,47 @@ $('btnSaveGlobal').addEventListener('click', async () => {
   setToast(`全局策略已保存${prunedNote}`, 'ok');
 });
 
+$('exportSiteList').addEventListener('change', (e) => {
+  const cb = e.target.closest('input[data-export-site]');
+  if (!cb) return;
+  const id = cb.dataset.exportSite;
+  if (cb.checked) exportSelectedSiteIds.add(id);
+  else exportSelectedSiteIds.delete(id);
+  const row = cb.closest('.export-site-item');
+  if (row) row.classList.toggle('is-checked', cb.checked);
+  updateExportPickerSummary();
+});
+
+$('btnExportSelectAll').addEventListener('click', () => {
+  if (!currentData) return;
+  currentData.sites.forEach((s) => exportSelectedSiteIds.add(s.id));
+  renderExportSitePicker(currentData);
+});
+
+$('btnExportSelectEnabled').addEventListener('click', () => {
+  if (!currentData) return;
+  exportSelectedSiteIds.clear();
+  currentData.sites.filter((s) => s.enabled).forEach((s) => exportSelectedSiteIds.add(s.id));
+  renderExportSitePicker(currentData);
+});
+
+$('btnExportSelectNone').addEventListener('click', () => {
+  if (!currentData) return;
+  exportSelectedSiteIds.clear();
+  renderExportSitePicker(currentData);
+});
+
 $('btnExportAll').addEventListener('click', () => {
   if (!currentData) return;
+  const selectedSites = currentData.sites.filter((s) => exportSelectedSiteIds.has(s.id));
+  if (selectedSites.length === 0) {
+    setToast('请至少勾选 1 个要导出的网站', 'warn');
+    return;
+  }
   const sanitize = $('chkSanitizeExport') ? $('chkSanitizeExport').checked : true;
   const scrubbedPerSite = [];
   const exportedSites = sanitize
-    ? currentData.sites.map((s) => {
+    ? selectedSites.map((s) => {
         const fields = [];
         const cleaned = sanitizeSiteForExport(s, fields);
         if (fields.length > 0) {
@@ -1883,7 +1993,7 @@ $('btnExportAll').addEventListener('click', () => {
         }
         return cleaned;
       })
-    : currentData.sites;
+    : selectedSites;
   const bundle = {
     version: '2.8.0',
     author: 'Juno',
@@ -1896,18 +2006,20 @@ $('btnExportAll').addEventListener('click', () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `keepalive-multisite-config${sanitize ? '-safe' : ''}-${new Date().toISOString().slice(0, 10)}.json`;
+  const partialTag = selectedSites.length < currentData.sites.length ? `-${selectedSites.length}sites` : '';
+  a.download = `keepalive-multisite-config${partialTag}${sanitize ? '-safe' : ''}-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
+  const siteScopeText = `已导出 ${selectedSites.length} / ${currentData.sites.length} 个网站（${selectedSites.map((s) => s.name).join('、')}）`;
   if (sanitize) {
     const detail = scrubbedPerSite.length > 0
-      ? `✅ 已导出脱敏配置 JSON，以下敏感字段值已全部清空（保留字段结构供同事自动同步）：\n• ${scrubbedPerSite.join('\n• ')}`
-      : '✅ 已导出脱敏配置 JSON（未发现需清空的敏感字段）。';
+      ? `✅ ${siteScopeText}，以下敏感字段值已全部清空（保留字段结构供同事自动同步）：\n• ${scrubbedPerSite.join('\n• ')}`
+      : `✅ ${siteScopeText}（已开启脱敏，所选站点无额外敏感字段需清空）。`;
     showTestBox('exportSummaryBox', true, detail);
-    setToast('已导出脱敏配置 JSON（已清空所有个人 Token 与敏感字段）', 'ok');
+    setToast(`已导出 ${selectedSites.length} 个网站的脱敏配置 JSON`, 'ok');
   } else {
-    showTestBox('exportSummaryBox', false, '⚠️ 本次导出未勾选脱敏，文件包含完整请求体与请求头参数，请仅用于本人备份，切勿直接分享他人。');
-    setToast('已导出完整配置 JSON（未脱敏）', 'warn');
+    showTestBox('exportSummaryBox', false, `⚠️ ${siteScopeText}。本次导出未勾选脱敏，文件包含完整请求体与请求头参数，请仅用于本人备份，切勿直接分享他人。`);
+    setToast(`已导出 ${selectedSites.length} 个网站的完整配置 JSON（未脱敏）`, 'warn');
   }
 });
 
