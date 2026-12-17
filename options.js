@@ -2162,9 +2162,7 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('resize', () => updateTabSlider(false));
 
-// 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
-async function bootstrap() {
-  await function initAppVersion() {
+function initAppVersion() {
   try {
     const ver = chrome.runtime.getManifest && chrome.runtime.getManifest().version;
     if (!ver) return;
@@ -2176,8 +2174,10 @@ async function bootstrap() {
   } catch { /* ignore */ }
 }
 
-initAppVersion();
-initTheme();
+// 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
+async function bootstrap() {
+  initAppVersion();
+  await initTheme();
   const rawHash = (location.hash || '#overview').replace(/^#/, '');
   const [tabPart, targetSiteId] = rawHash.split(':');
   if (targetSiteId) {
