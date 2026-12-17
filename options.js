@@ -326,17 +326,42 @@ function checkSiteIntervalWarn() {
   $('sIntervalWarn').style.display = v < 3 ? 'block' : 'none';
 }
 
-const EXPORT_TOKEN_KEY_RE = /(token|csrf|xsrf|auth|ticket|session|sid|signature|sign|nonce|pageid|access_token|id_token|jwt)/i;
+const EXPORT_TOKEN_KEY_RE = /(token|csrf|xsrf|auth|ticket|session|sid|signature|sig|sign|nonce|pageid|access_token|id_token|jwt|cookie|secret|apikey|api_key|access_key|secret_key|password|passwd|pwd|credential|user|uid|member|account|openid|unionid|traceid|trace_id|enterprise|tenant|hint)/i;
+const EXPORT_OPAQUE_BLOB_RE = /^(Bearer\s+\S+|Basic\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9+/=_-]{64,})$/i;
 
-function sanitizeJsonTokens(obj) {
-  if (Array.isArray(obj)) return obj.map(sanitizeJsonTokens);
+function isSensitiveValue(key, val) {
+  if (EXPORT_TOKEN_KEY_RE.test(String(key || ''))) return true;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed && EXPORT_OPAQUE_BLOB_RE.test(trimmed)) return true;
+  }
+  return false;
+}
+
+function sanitizeJsonTokens(obj, scrubbedList = null) {
+  if (Array.isArray(obj)) return obj.map((item) => sanitizeJsonTokens(item, scrubbedList));
   if (obj && typeof obj === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(obj)) {
-      if (EXPORT_TOKEN_KEY_RE.test(k) && typeof v === 'string') {
+      if (typeof v === 'string') {
+        const trimmed = v.trim();
+        if (isSensitiveValue(k, v)) {
+          if (trimmed && scrubbedList) scrubbedList.push(k);
+          out[k] = '';
+        } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+          try {
+            out[k] = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList));
+          } catch {
+            out[k] = v;
+          }
+        } else {
+          out[k] = v;
+        }
+      } else if (typeof v === 'number' && EXPORT_TOKEN_KEY_RE.test(k)) {
+        if (scrubbedList) scrubbedList.push(k);
         out[k] = '';
       } else {
-        out[k] = sanitizeJsonTokens(v);
+        out[k] = sanitizeJsonTokens(v, scrubbedList);
       }
     }
     return out;
@@ -344,17 +369,29 @@ function sanitizeJsonTokens(obj) {
   return obj;
 }
 
-function sanitizeSiteForExport(site) {
+function sanitizeSiteForExport(site, scrubbedList = null) {
   const copy = { ...site };
-  // 1) 脱敏 endpointPath 查询参数中的 Token
+  // 1) 脱敏 endpointPath 查询参数中的 Token / 签名 / 用户标识 / 长加密串
   if (copy.endpointPath && copy.endpointPath.includes('?')) {
     try {
       const u = new URL(copy.endpointPath, 'https://placeholder.local');
       let changed = false;
-      for (const [k] of Array.from(u.searchParams.entries())) {
-        if (EXPORT_TOKEN_KEY_RE.test(k)) {
+      for (const [k, v] of Array.from(u.searchParams.entries())) {
+        const trimmed = String(v || '').trim();
+        if (isSensitiveValue(k, trimmed)) {
+          if (trimmed && scrubbedList) scrubbedList.push(k);
           u.searchParams.set(k, '');
           changed = true;
+        } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+          try {
+            const nextStr = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList));
+            if (nextStr !== trimmed) {
+              u.searchParams.set(k, nextStr);
+              changed = true;
+            }
+          } catch {
+            // ignore
+          }
         }
       }
       if (changed) copy.endpointPath = u.pathname + u.search;
@@ -362,29 +399,47 @@ function sanitizeSiteForExport(site) {
       // ignore
     }
   }
-  // 2) 脱敏 postBody
+  // 2) 脱敏 postBody（JSON / 嵌套 JSON / 表单参数 / 长加密载荷）
   const rawBody = String(copy.postBody || '').trim();
   if (rawBody) {
     if (rawBody.startsWith('{') || rawBody.startsWith('[')) {
       try {
-        copy.postBody = JSON.stringify(sanitizeJsonTokens(JSON.parse(rawBody)));
+        copy.postBody = JSON.stringify(sanitizeJsonTokens(JSON.parse(rawBody), scrubbedList));
       } catch {
-        // ignore
+        if (EXPORT_OPAQUE_BLOB_RE.test(rawBody)) {
+          if (scrubbedList) scrubbedList.push('postBody');
+          copy.postBody = '';
+        }
       }
     } else if (rawBody.includes('=')) {
       try {
         const params = new URLSearchParams(rawBody);
         let changed = false;
-        for (const [k] of Array.from(params.entries())) {
-          if (EXPORT_TOKEN_KEY_RE.test(k)) {
+        for (const [k, v] of Array.from(params.entries())) {
+          const trimmed = String(v || '').trim();
+          if (isSensitiveValue(k, trimmed)) {
+            if (trimmed && scrubbedList) scrubbedList.push(k);
             params.set(k, '');
             changed = true;
+          } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+            try {
+              const nextStr = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList));
+              if (nextStr !== trimmed) {
+                params.set(k, nextStr);
+                changed = true;
+              }
+            } catch {
+              // ignore
+            }
           }
         }
         if (changed) copy.postBody = params.toString();
       } catch {
         // ignore
       }
+    } else if (EXPORT_OPAQUE_BLOB_RE.test(rawBody)) {
+      if (scrubbedList) scrubbedList.push('postBody');
+      copy.postBody = '';
     }
   }
   // 3) 脱敏 customHeaders
@@ -393,7 +448,7 @@ function sanitizeSiteForExport(site) {
     try {
       const parsed = JSON.parse(rawHdr);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        copy.customHeaders = JSON.stringify(sanitizeJsonTokens(parsed));
+        copy.customHeaders = JSON.stringify(sanitizeJsonTokens(parsed, scrubbedList));
       }
     } catch {
       // ignore
@@ -1677,11 +1732,19 @@ $('btnSaveGlobal').addEventListener('click', async () => {
 $('btnExportAll').addEventListener('click', () => {
   if (!currentData) return;
   const sanitize = $('chkSanitizeExport') ? $('chkSanitizeExport').checked : true;
+  const scrubbedPerSite = [];
   const exportedSites = sanitize
-    ? currentData.sites.map((s) => sanitizeSiteForExport(s))
+    ? currentData.sites.map((s) => {
+        const fields = [];
+        const cleaned = sanitizeSiteForExport(s, fields);
+        if (fields.length > 0) {
+          scrubbedPerSite.push(`${s.name}: ${Array.from(new Set(fields)).join(', ')}`);
+        }
+        return cleaned;
+      })
     : currentData.sites;
   const bundle = {
-    version: '2.6.0',
+    version: '2.7.0',
     author: 'Juno',
     sanitized: sanitize,
     exportedAt: new Date().toISOString(),
@@ -1695,7 +1758,16 @@ $('btnExportAll').addEventListener('click', () => {
   a.download = `keepalive-multisite-config${sanitize ? '-safe' : ''}-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  setToast(sanitize ? '已导出脱敏配置 JSON（已清空个人 Token）' : '已导出完整配置 JSON', 'ok');
+  if (sanitize) {
+    const detail = scrubbedPerSite.length > 0
+      ? `✅ 已导出脱敏配置 JSON，以下敏感字段值已全部清空（保留字段结构供同事自动同步）：\n• ${scrubbedPerSite.join('\n• ')}`
+      : '✅ 已导出脱敏配置 JSON（未发现需清空的敏感字段）。';
+    showTestBox('exportSummaryBox', true, detail);
+    setToast('已导出脱敏配置 JSON（已清空所有个人 Token 与敏感字段）', 'ok');
+  } else {
+    showTestBox('exportSummaryBox', false, '⚠️ 本次导出未勾选脱敏，文件包含完整请求体与请求头参数，请仅用于本人备份，切勿直接分享他人。');
+    setToast('已导出完整配置 JSON（未脱敏）', 'warn');
+  }
 });
 
 $('btnImportAll').addEventListener('click', () => {

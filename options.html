@@ -2159,11 +2159,11 @@
 
       <div class="card">
         <h2>全部配置备份与重置</h2>
-        <p class="desc">导出或导入所有网站和全局参数（不含任何账号、密码或 Cookie）。</p>
+        <p class="desc">导出或导入所有网站和全局参数（默认开启自动脱敏，清空个人 Token、用户标识、签名及加密载荷，保留字段结构便于同事导入后自动同步新 Token）。</p>
         <div style="margin-bottom:12px;">
           <label class="inline-check">
             <input id="chkSanitizeExport" type="checkbox" checked />
-            <span>导出时自动脱敏（清空请求体 / 请求头 / 查询参数中的个人 Token，适合分享给同事）</span>
+            <span>导出时自动脱敏（清空所有 Token / 签名 / 用户 ID / 加密载荷，适合分享给同事）</span>
           </label>
         </div>
         <div class="btn-row">
@@ -2172,6 +2172,7 @@
           <input id="fileImportAll" type="file" accept="application/json,.json" style="display:none;" />
           <button id="btnResetAll" class="danger">恢复默认配置</button>
         </div>
+        <div id="exportSummaryBox" class="test-box"></div>
       </div>
 
       <div class="sticky-site-bar">
