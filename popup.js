@@ -134,6 +134,61 @@ document.addEventListener('error', (e) => {
   if (wrap) wrap.classList.add('is-fallback');
 }, true);
 
+function renderPopupPulseBars(activeItem) {
+  const card = $('popupPulseCard');
+  const barsEl = $('popupPulseBars');
+  const statEl = $('popupPulseStat');
+  if (!card || !barsEl) return;
+
+  if (!activeItem) {
+    card.classList.add('hidden');
+    clearPopupPulseWave();
+    return;
+  }
+
+  card.classList.remove('hidden');
+  const list = Array.isArray(activeItem.recentPulses) ? activeItem.recentPulses.slice(-16) : [];
+  const padCount = Math.max(0, 16 - list.length);
+  const maxMs = Math.max(240, ...list.map((p) => (p && p.ok && p.ms > 0 ? p.ms : 0)));
+  const bars = [];
+
+  for (let i = 0; i < padCount; i++) {
+    bars.push('<span class="pbar" style="--bar-h:26%;" data-spark-kind="empty" data-spark-tip="暂无记录"></span>');
+  }
+  for (const p of list) {
+    const cls = p.ok ? 'pbar-ok' : (p.expired ? 'pbar-exp' : 'pbar-warn');
+    const kind = p.ok ? 'ok' : (p.expired ? 'exp' : 'warn');
+    const stText = p.ok ? '保活成功' : (p.expired ? '会话失效' : '请求异常');
+    const msText = p.ms > 0 ? ` · ${p.ms}ms` : '';
+    const tip = `${fmtLogTime({ ts: p.ts })} · ${stText}${msText}`;
+    let pct = 52;
+    if (!p.ok) {
+      pct = 88;
+    } else if (p.ms > 0) {
+      pct = Math.round(38 + Math.min(1, p.ms / maxMs) * 62);
+    }
+    bars.push(`<span class="pbar ${cls}" style="--bar-h:${pct}%;" data-spark-kind="${kind}" data-spark-tip="${escapeHtml(tip)}"></span>`);
+  }
+  barsEl.innerHTML = bars.join('');
+
+  if (statEl) {
+    const ok = activeItem.dailySuccess || 0;
+    const total = ok + (activeItem.dailyFail || 0);
+    const rate = total > 0 ? `${Math.round((ok / total) * 100)}%` : '--';
+    statEl.textContent = `今日 ${ok}次 · ${rate}`;
+  }
+}
+
+function clearPopupPulseWave() {
+  const barsEl = $('popupPulseBars');
+  if (barsEl) {
+    barsEl.classList.remove('is-hovering');
+    barsEl.querySelectorAll('.pbar[data-dist]').forEach((b) => delete b.dataset.dist);
+  }
+  const tip = $('popupSparkTooltip');
+  if (tip) tip.classList.remove('show');
+}
+
 function renderEnvPillHtml(tag) {
   const t = String(tag || '').trim();
   if (!t) return '';
@@ -222,6 +277,7 @@ function renderSitesAndLogContext() {
     $('logCtxDot').className = 'dot dot-idle';
     $('logCtxName').textContent = '系统日志';
     $('logCtxCount').textContent = `(${sysCount})`;
+    renderPopupPulseBars(null);
   } else {
     const activeItem = siteSummaries.find((x) => x.site.id === selectedLogSiteId);
     $('logCtxDot').className = activeItem && activeItem.tabCount > 0 && activeItem.site.enabled
@@ -229,6 +285,7 @@ function renderSitesAndLogContext() {
       : 'dot dot-idle';
     $('logCtxName').textContent = activeItem ? activeItem.site.name : '未选择';
     $('logCtxCount').textContent = `(${activeItem ? activeItem.logCount : 0})`;
+    renderPopupPulseBars(activeItem || null);
   }
 
   renderLogs();
@@ -414,6 +471,45 @@ $('btnDisableAll').addEventListener('click', async () => {
 $('btnOpenOptions').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
 });
+
+$('btnMoreLogs').addEventListener('click', () => {
+  const targetId = selectedLogSiteId || '__system__';
+  chrome.tabs.create({
+    url: chrome.runtime.getURL(`options.html#logs:${encodeURIComponent(targetId)}`)
+  });
+});
+
+// 弹窗脉搏条滑过聚光波浪 + 边界防裁切 Tooltip
+$('popupPulseBars').addEventListener('mousemove', (e) => {
+  const container = $('popupPulseBars');
+  const bars = Array.from(container.querySelectorAll('.pbar'));
+  if (bars.length === 0) return;
+
+  container.classList.add('is-hovering');
+  const cRect = container.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(0.9999, (e.clientX - cRect.left) / Math.max(1, cRect.width)));
+  const focusIdx = Math.min(bars.length - 1, Math.floor(ratio * bars.length));
+
+  bars.forEach((b, i) => {
+    const d = Math.abs(i - focusIdx);
+    b.dataset.dist = d <= 3 ? String(d) : 'far';
+  });
+
+  const bar = bars[focusIdx];
+  const tip = $('popupSparkTooltip');
+  if (bar && tip) {
+    const rect = bar.getBoundingClientRect();
+    $('popupSparkText').textContent = bar.dataset.sparkTip || '';
+    $('popupSparkDot').className = `st-dot st-${bar.dataset.sparkKind || 'empty'}`;
+    tip.classList.add('show');
+    const halfW = (tip.offsetWidth || 140) / 2;
+    const clampedX = Math.max(halfW + 8, Math.min(window.innerWidth - halfW - 8, rect.left + rect.width / 2));
+    tip.style.left = `${clampedX}px`;
+    tip.style.top = `${rect.top}px`;
+  }
+});
+
+$('popupPulseBars').addEventListener('mouseleave', clearPopupPulseWave);
 
 $('btnClearLog').addEventListener('click', async () => {
   if (!selectedLogSiteId) return;

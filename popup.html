@@ -311,14 +311,138 @@
     .dot-err { background: var(--brick); }
     .dot-idle { background: var(--ink-faint); }
 
+    /* 选中站点 16 次脉搏条（低饱和静默 + 悬停聚光波浪渐显 + 底部基线对齐） */
+    .popup-pulse-card {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      padding: 6px 10px 7px;
+      margin-bottom: 7px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .popup-pulse-card.hidden { display: none; }
+    .popup-pulse-label {
+      font-size: 11px;
+      line-height: 1;
+      padding-bottom: 1px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .popup-pulse-bars {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(16, 1fr);
+      gap: 4px;
+      height: 18px;
+      align-items: end;
+      cursor: pointer;
+    }
+    .pbar {
+      height: var(--bar-h, 28%);
+      min-height: 4px;
+      border-radius: 3px 3px 2px 2px;
+      background: var(--bg-track);
+      opacity: 0.62;
+      transform-origin: bottom center;
+      transition:
+        opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        filter 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.22s ease;
+    }
+    .pbar-ok { background: var(--sage); opacity: 0.30; filter: saturate(0.45); }
+    .pbar-warn { background: var(--terracotta); opacity: 0.38; filter: saturate(0.48); }
+    .pbar-exp { background: var(--brick); opacity: 0.42; filter: saturate(0.52); }
+
+    .popup-pulse-bars.is-hovering .pbar[data-dist="0"] {
+      opacity: 1;
+      filter: saturate(1.12);
+      transform: scaleY(1.22);
+      box-shadow: 0 2px 5px rgba(28, 25, 23, 0.16);
+    }
+    .popup-pulse-bars.is-hovering .pbar[data-spark-kind="empty"][data-dist="0"] {
+      opacity: 0.92;
+      filter: none;
+      box-shadow: none;
+    }
+    .popup-pulse-bars.is-hovering .pbar[data-dist="1"] {
+      opacity: 0.76;
+      filter: saturate(0.86);
+      transform: scaleY(1.11);
+    }
+    .popup-pulse-bars.is-hovering .pbar[data-dist="2"] {
+      opacity: 0.56;
+      filter: saturate(0.64);
+      transform: scaleY(1.05);
+    }
+    .popup-pulse-bars.is-hovering .pbar[data-dist="3"] {
+      opacity: 0.40;
+      filter: saturate(0.48);
+      transform: scaleY(1.01);
+    }
+    .popup-pulse-bars.is-hovering .pbar[data-dist="far"] {
+      opacity: 0.24;
+      filter: saturate(0.32);
+      transform: scaleY(1);
+    }
+    .popup-pulse-stat {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      line-height: 1;
+      padding-bottom: 1px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .popup-spark-tooltip {
+      position: fixed;
+      z-index: 140;
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(24, 21, 19, 0.94);
+      color: #F5F2EB;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      white-space: nowrap;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+      opacity: 0;
+      transform: translate(-50%, calc(-100% - 5px));
+      transition: left 0.1s ease-out, top 0.1s ease-out, opacity 0.13s ease, transform 0.13s ease;
+    }
+    .popup-spark-tooltip.show {
+      opacity: 1;
+      transform: translate(-50%, calc(-100% - 8px));
+    }
+    .popup-spark-tooltip .st-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .popup-spark-tooltip .st-ok { background: #34D399; }
+    .popup-spark-tooltip .st-warn { background: #FBBF24; }
+    .popup-spark-tooltip .st-exp { background: #F87171; }
+    .popup-spark-tooltip .st-empty { background: #9CA3AF; }
+
     /* 简洁日志上下文栏（左侧显示当前选中站点，右侧仅保留系统日志入口） */
     .log-context-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      padding-bottom: 6px;
-      margin-bottom: 6px;
+      padding-bottom: 5px;
+      margin-bottom: 5px;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
@@ -365,7 +489,7 @@
       justify-content: space-between;
       align-items: center;
       gap: 6px;
-      margin-bottom: 6px;
+      margin-bottom: 5px;
       flex-shrink: 0;
     }
     .filter-group { display: flex; gap: 4px; }
@@ -382,9 +506,9 @@
     .log-tools button { padding: 3px 9px; font-size: 11px; }
 
     .logs {
-      flex: 1 1 190px;
-      min-height: 120px;
-      max-height: 260px;
+      flex: 1 1 132px;
+      min-height: 102px;
+      max-height: 205px;
       overflow-y: auto;
       background: var(--terminal-bg);
       color: #E7E5E4;
@@ -444,6 +568,13 @@
     <div class="muted" style="padding:6px;">正在加载站点状态...</div>
   </div>
 
+  <!-- 当前选中站点最近 16 次保活脉搏图 -->
+  <div id="popupPulseCard" class="popup-pulse-card hidden">
+    <span class="popup-pulse-label">最近 16 次脉搏</span>
+    <div id="popupPulseBars" class="popup-pulse-bars"></div>
+    <span id="popupPulseStat" class="popup-pulse-stat"></span>
+  </div>
+
   <!-- 简洁日志上下文栏：上方点击站点切换日志，右侧仅留系统日志入口 -->
   <div class="log-context-bar">
     <div class="log-ctx-left">
@@ -463,6 +594,7 @@
       <button class="fbtn" data-level="ERROR">错误</button>
     </div>
     <div class="log-tools">
+      <button id="btnMoreLogs" class="soft-sage" title="在设置页查看该站点完整日志">查看更多</button>
       <button id="btnCopyLog">复制当前</button>
       <button id="btnClearLog">清空当前</button>
     </div>
@@ -470,6 +602,11 @@
   <div id="logsBox" class="logs"></div>
 
   <div class="popup-footer">Designed &amp; Crafted by Juno · &copy; 2026 Juno</div>
+
+  <div id="popupSparkTooltip" class="popup-spark-tooltip" aria-hidden="true">
+    <span id="popupSparkDot" class="st-dot"></span>
+    <span id="popupSparkText"></span>
+  </div>
 
   <script src="popup.js"></script>
 </body>
