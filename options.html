@@ -557,30 +557,136 @@
     @media (max-width: 820px) {
       .bento-sites { grid-template-columns: 1fr; }
     }
-    /* #16 视觉退让与聚焦卡片 */
+    /* #16 清晰分层的多状态站点卡片（正常守护 / 会话失效 / 异常重试 / 静默 / 未打开 / 已暂停） */
     .site-bento-card {
+      position: relative;
       background: var(--surface);
       border: 1px solid var(--border);
+      border-left: 4px solid var(--border-strong);
       border-radius: 18px;
       padding: 18px 20px;
       box-shadow: var(--shadow-card);
       display: flex;
       flex-direction: column;
       gap: 12px;
-      transition: border-color 0.2s ease, opacity 0.22s ease, box-shadow 0.2s ease;
+      cursor: grab;
+      transition: border-color 0.2s ease, opacity 0.22s ease, box-shadow 0.2s ease, transform 0.18s ease, background-color 0.2s ease;
     }
+    .site-bento-card:active { cursor: grabbing; }
     .site-bento-card:hover {
       border-color: var(--border-strong);
     }
-    .site-bento-card.is-inactive {
-      opacity: 0.78;
+
+    /* 状态 1：正常在线守护中（纯白高亮 + 森林绿左侧识别条 + 柔和浮起阴影） */
+    .site-bento-card.state-active {
+      background: var(--surface);
+      border-color: var(--sage-border);
+      border-left: 4px solid var(--sage);
+      box-shadow: 0 2px 6px rgba(28, 25, 23, 0.04), 0 10px 24px rgba(31, 92, 75, 0.06);
     }
-    .site-bento-card.is-inactive:hover,
-    .site-bento-card.is-inactive:focus-within {
-      opacity: 1;
-    }
-    .site-bento-card.is-expired {
+
+    /* 状态 2：已打开/已失效（砖红顶部柔光 + 砖红左侧识别条，一眼捕捉） */
+    .site-bento-card.state-expired {
+      background: linear-gradient(180deg, var(--brick-soft) 0%, var(--surface) 44%);
       border-color: var(--brick-border);
+      border-left: 4px solid var(--brick);
+      box-shadow: 0 2px 6px rgba(184, 59, 59, 0.06), 0 10px 22px rgba(184, 59, 59, 0.08);
+    }
+    .site-bento-card.state-expired .site-metrics {
+      border-color: var(--brick-border);
+    }
+
+    /* 状态 3：已打开但保活异常/重试中（陶土琥珀柔光 + 陶土左侧识别条） */
+    .site-bento-card.state-warning {
+      background: linear-gradient(180deg, var(--terracotta-soft) 0%, var(--surface) 46%);
+      border-color: var(--terracotta-border);
+      border-left: 4px solid var(--terracotta);
+      box-shadow: 0 2px 6px rgba(194, 109, 58, 0.06), 0 10px 22px rgba(194, 109, 58, 0.07);
+    }
+    .site-bento-card.state-warning .site-metrics {
+      border-color: var(--terracotta-border);
+    }
+
+    /* 状态 4：已打开但处于非工作时段静默 */
+    .site-bento-card.state-quiet {
+      background: var(--surface);
+      border-color: var(--border-strong);
+      border-left: 4px solid var(--ink-muted);
+    }
+
+    /* 状态 5：未打开（内嵌暖纸底色 + 虚线边框 + 无阴影 + 柔和退让） */
+    .site-bento-card.state-unopened {
+      background: var(--bg-subtle);
+      border: 1.5px dashed var(--border-strong);
+      box-shadow: none;
+      opacity: 0.80;
+    }
+    .site-bento-card.state-unopened .site-bento-name { color: var(--ink-secondary); }
+    .site-bento-card.state-unopened .site-metrics {
+      background: transparent;
+      border-style: dashed;
+    }
+    .site-bento-card.state-unopened .sm-v { color: var(--ink-secondary); }
+    .site-bento-card.state-unopened .pulse-bars { opacity: 0.48; }
+    .site-bento-card.state-unopened:hover,
+    .site-bento-card.state-unopened:focus-within {
+      opacity: 0.98;
+      border-color: var(--ink-muted);
+    }
+
+    /* 状态 6：已暂停（关闭休眠质感：暗暖沙底 + 无阴影 + 低饱和灰化，一眼区别于运行中） */
+    .site-bento-card.state-paused {
+      background: var(--bg-track);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--border-strong);
+      box-shadow: none;
+      opacity: 0.68;
+    }
+    .site-bento-card.state-paused .site-bento-name,
+    .site-bento-card.state-paused .sm-v {
+      color: var(--ink-muted);
+    }
+    .site-bento-card.state-paused .site-bento-meta,
+    .site-bento-card.state-paused .site-metrics,
+    .site-bento-card.state-paused .pulse-row {
+      filter: grayscale(0.8);
+    }
+    .site-bento-card.state-paused .site-metrics {
+      background: rgba(128, 120, 110, 0.06);
+    }
+    .site-bento-card.state-paused .pulse-bars { opacity: 0.34; }
+    .site-bento-card.state-paused:hover,
+    .site-bento-card.state-paused:focus-within {
+      opacity: 0.92;
+    }
+
+    /* 拖动排序视觉反馈 */
+    .site-bento-card.is-dragging {
+      opacity: 0.38 !important;
+      transform: scale(0.985);
+      border: 1.5px dashed var(--sage) !important;
+      box-shadow: none !important;
+    }
+    .drag-grip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-faint);
+      cursor: grab;
+      margin-right: -2px;
+      padding: 2px;
+      border-radius: 5px;
+      transition: color 0.15s ease, background 0.15s ease;
+      flex-shrink: 0;
+    }
+    .site-bento-card:hover .drag-grip { color: var(--ink-muted); }
+    .drag-grip:hover { background: var(--bg-subtle); color: var(--sage); }
+    .drag-hint {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--ink-muted);
+      margin-left: 4px;
     }
     .site-bento-head {
       display: flex;
@@ -1559,6 +1665,7 @@
         <div class="section-title">
           <span>守护站点</span>
           <span id="overviewSiteCountBadge" class="section-count">0</span>
+          <span class="drag-hint">· 支持拖动卡片调整顺序</span>
         </div>
         <button id="btnOverviewAddSite" class="sm top-btn-enable">+ 新增保活网站</button>
       </div>

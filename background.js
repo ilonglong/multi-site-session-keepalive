@@ -1879,6 +1879,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'REORDER_SITES_ORDER') {
+      const orderedIds = Array.isArray(msg.orderedIds) ? msg.orderedIds : [];
+      if (orderedIds.length === 0) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const byId = new Map(sites.map((s) => [s.id, s]));
+      const nextSites = [];
+      const seen = new Set();
+      for (const id of orderedIds) {
+        if (byId.has(id) && !seen.has(id)) {
+          nextSites.push(byId.get(id));
+          seen.add(id);
+        }
+      }
+      for (const s of sites) {
+        if (!seen.has(s.id)) nextSites.push(s);
+      }
+      const changed = nextSites.some((s, i) => !sites[i] || sites[i].id !== s.id);
+      if (changed) {
+        await saveSites(nextSites);
+        await syncActionUI(nextSites, state, sniffer, globalConfig);
+      }
+      sendResponse({ ok: true, sites: nextSites });
+      return;
+    }
+
     if (msg.type === 'SET_ALL_SITES_ENABLED') {
       const nextEnabled = !!msg.enabled;
       for (const s of sites) {

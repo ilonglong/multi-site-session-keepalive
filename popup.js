@@ -33,6 +33,10 @@ let selectedLogSiteId = null; // site.id 或 '__system__'
 let lastViewedSiteId = null;  // 记住切换系统日志前正在看的站点，点系统日志可优雅切回
 let currentLevelFilter = 'ALL';
 let popupThemeMode = 'auto';
+let isDraggingPopupRow = false;
+let popupDragBlocked = false;
+let draggedPopupRowEl = null;
+let lastPopupSwapAt = 0;
 
 const POPUP_THEME_ICONS = {
   auto: '<svg class="ic-mini" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
@@ -121,21 +125,27 @@ function renderSitesAndLogContext() {
     $('sitesBox').innerHTML = siteSummaries.map((item) => {
       const s = item.site;
       let dotClass = 'dot-idle';
+      let rowStateClass = 'row-unopened';
       let statusText = '未打开';
       if (!s.enabled) {
-        statusText = '已暂停';
+        rowStateClass = 'row-paused';
+        statusText = item.tabCount > 0 ? `已暂停(${item.tabCount}页签)` : '已暂停';
+      } else if (item.expired) {
+        dotClass = 'dot-err';
+        rowStateClass = 'row-expired';
+        statusText = item.tabCount > 0 ? '会话失效' : '会话失效(未打开)';
       } else if (item.tabCount > 0) {
-        if (item.expired) {
-          dotClass = 'dot-err';
-          statusText = '会话失效';
-        } else if (item.failures > 0) {
+        if (item.failures > 0) {
           dotClass = 'dot-warn';
+          rowStateClass = 'row-warning';
           statusText = `重试中(${item.failures})`;
         } else if (inQuietHours) {
           dotClass = 'dot-idle';
+          rowStateClass = '';
           statusText = `${item.tabCount}页签静默中`;
         } else {
           dotClass = 'dot-ok';
+          rowStateClass = '';
           statusText = `${item.tabCount}页签运行中`;
         }
       }
@@ -146,7 +156,10 @@ function renderSitesAndLogContext() {
         ? '通配符域名无固定入口地址'
         : (item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${s.siteUrl || s.domain}`);
 
-      return `<div class="site-row ${isSelected ? 'selected' : ''}" data-select-site="${escapeHtml(s.id)}">
+      return `<div class="site-row ${rowStateClass} ${isSelected ? 'selected' : ''}" draggable="true" data-select-site="${escapeHtml(s.id)}">
+        <span class="row-grip" title="按住拖动可调整排序（与设置页同步）" aria-hidden="true">
+          <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg>
+        </span>
         <div class="site-main">
           <div class="site-name-line">
             <span class="dot ${dotClass}"></span>
@@ -266,6 +279,71 @@ $('sitesBox').addEventListener('click', async (e) => {
   }
 });
 
+// 弹窗站点列表上下拖拽排序（与设置页实时同步）
+$('sitesBox').addEventListener('mousedown', (e) => {
+  popupDragBlocked = !!e.target.closest('button');
+});
+
+$('sitesBox').addEventListener('dragstart', (e) => {
+  const row = e.target.closest('.site-row[data-select-site]');
+  if (!row || popupDragBlocked) {
+    e.preventDefault();
+    return;
+  }
+  isDraggingPopupRow = true;
+  draggedPopupRowEl = row;
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', row.dataset.selectSite || '');
+  }
+  requestAnimationFrame(() => {
+    if (draggedPopupRowEl) draggedPopupRowEl.classList.add('is-dragging');
+  });
+});
+
+$('sitesBox').addEventListener('dragover', (e) => {
+  if (!isDraggingPopupRow || !draggedPopupRowEl) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+  const target = e.target.closest('.site-row[data-select-site]');
+  if (!target || target === draggedPopupRowEl) return;
+
+  const now = Date.now();
+  if (now - lastPopupSwapAt < 70) return;
+
+  const rect = target.getBoundingClientRect();
+  const insertAfter = e.clientY > rect.top + rect.height / 2;
+  lastPopupSwapAt = now;
+  if (insertAfter) {
+    target.after(draggedPopupRowEl);
+  } else {
+    target.before(draggedPopupRowEl);
+  }
+});
+
+$('sitesBox').addEventListener('drop', (e) => {
+  if (isDraggingPopupRow) e.preventDefault();
+});
+
+$('sitesBox').addEventListener('dragend', async () => {
+  if (!isDraggingPopupRow) return;
+  if (draggedPopupRowEl) draggedPopupRowEl.classList.remove('is-dragging');
+  const orderedIds = Array.from($('sitesBox').querySelectorAll('.site-row[data-select-site]'))
+    .map((el) => el.dataset.selectSite)
+    .filter(Boolean);
+  isDraggingPopupRow = false;
+  draggedPopupRowEl = null;
+  popupDragBlocked = false;
+
+  const prevIds = (lastData && lastData.sites ? lastData.sites : []).map((s) => s.id);
+  const changed = orderedIds.length === prevIds.length && orderedIds.some((id, i) => id !== prevIds[i]);
+  if (changed) {
+    await chrome.runtime.sendMessage({ type: 'REORDER_SITES_ORDER', orderedIds });
+    await refreshUI();
+  }
+});
+
 // 系统日志胶囊：点击切到系统日志，再点一次切回上次查看的网站日志
 $('btnSysLogs').addEventListener('click', () => {
   if (selectedLogSiteId === '__system__' && lastViewedSiteId) {
@@ -341,7 +419,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.uiTheme) {
       applyPopupTheme(changes.uiTheme.newValue || 'auto');
     }
-    if (changes.state || changes.sites || changes.globalConfig || changes.sniffer) {
+    if (!isDraggingPopupRow && (changes.state || changes.sites || changes.globalConfig || changes.sniffer)) {
       refreshUI();
     }
   }

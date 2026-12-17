@@ -41,6 +41,10 @@ function fmtAgo(ts) {
 
 let toastHideTimer = null;
 let currentThemeMode = 'auto';
+let isDraggingCard = false;
+let dragBlockedByControl = false;
+let draggedCardEl = null;
+let lastCardSwapAt = 0;
 
 const THEME_ICONS = {
   auto: '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
@@ -507,22 +511,37 @@ function renderHeaderAndOverview(data) {
     $('overviewGrid').innerHTML = siteSummaries.map((item) => {
       const s = item.site;
       let haloClass = 'halo-muted';
+      let cardStateClass = 'state-unopened';
       let tagHtml = '<span class="soft-tag soft-tag-stone">未打开</span>';
 
       if (!s.enabled) {
         haloClass = 'halo-muted';
-        tagHtml = '<span class="soft-tag soft-tag-stone">已暂停</span>';
-      } else if (item.tabCount > 0) {
-        if (item.expired) {
-          haloClass = 'halo-brick';
-          tagHtml = '<span class="soft-tag soft-tag-brick">会话失效</span>';
-        } else if (item.failures > 0) {
-          haloClass = 'halo-terra';
-          tagHtml = `<span class="soft-tag soft-tag-terra">重试中 (${item.failures})</span>`;
-        } else {
-          haloClass = 'halo-sage';
-          tagHtml = `<span class="soft-tag soft-tag-sage">${item.tabCount} 页签守护中</span>`;
-        }
+        cardStateClass = 'state-paused';
+        tagHtml = item.tabCount > 0
+          ? `<span class="soft-tag soft-tag-stone">已暂停 · ${item.tabCount} 页签</span>`
+          : '<span class="soft-tag soft-tag-stone">已暂停</span>';
+      } else if (item.expired) {
+        haloClass = 'halo-brick';
+        cardStateClass = 'state-expired';
+        tagHtml = item.tabCount > 0
+          ? '<span class="soft-tag soft-tag-brick">会话失效</span>'
+          : '<span class="soft-tag soft-tag-brick">会话失效 · 未打开</span>';
+      } else if (item.tabCount === 0) {
+        haloClass = 'halo-muted';
+        cardStateClass = 'state-unopened';
+        tagHtml = '<span class="soft-tag soft-tag-stone">未打开</span>';
+      } else if (item.failures > 0) {
+        haloClass = 'halo-terra';
+        cardStateClass = 'state-warning';
+        tagHtml = `<span class="soft-tag soft-tag-terra">异常重试 (${item.failures})</span>`;
+      } else if (inQuietHours) {
+        haloClass = 'halo-muted';
+        cardStateClass = 'state-quiet';
+        tagHtml = `<span class="soft-tag soft-tag-stone">静默时段 · ${item.tabCount} 页签</span>`;
+      } else {
+        haloClass = 'halo-sage';
+        cardStateClass = 'state-active';
+        tagHtml = `<span class="soft-tag soft-tag-sage">${item.tabCount} 页签守护中</span>`;
       }
 
       const fastTag = s.intervalMin <= 2
@@ -536,15 +555,13 @@ function renderHeaderAndOverview(data) {
       const envTagHtml = renderEnvTagHtml(s.envTag);
 
       const fullSubTitle = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
-      const cardClasses = [
-        'site-bento-card',
-        (!s.enabled || item.tabCount === 0) ? 'is-inactive' : '',
-        item.expired ? 'is-expired' : ''
-      ].filter(Boolean).join(' ');
 
-      return `<div class="${cardClasses}">
+      return `<div class="site-bento-card ${cardStateClass}" draggable="true" data-site-id="${escapeHtml(s.id)}">
         <div class="site-bento-head">
           <div class="site-bento-top">
+            <span class="drag-grip" title="按住拖动可上下左右调整排序（与弹窗同步）" aria-hidden="true">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg>
+            </span>
             <span class="site-bento-name">${escapeHtml(s.name)}</span>
             ${envTagHtml}
             <span class="halo-dot ${haloClass}"></span>
@@ -1066,6 +1083,78 @@ $('overviewGrid').addEventListener('mouseout', (e) => {
   if (tip) tip.classList.remove('show');
 });
 
+// 概览页 Bento 卡片上下左右拖拽排序（与弹窗实时同步）
+$('overviewGrid').addEventListener('mousedown', (e) => {
+  dragBlockedByControl = !!e.target.closest('button, input, label.ios-switch, .action-capsule');
+});
+
+$('overviewGrid').addEventListener('dragstart', (e) => {
+  const card = e.target.closest('.site-bento-card[data-site-id]');
+  if (!card || dragBlockedByControl) {
+    e.preventDefault();
+    return;
+  }
+  isDraggingCard = true;
+  draggedCardEl = card;
+  const tip = $('sparkTooltip');
+  if (tip) tip.classList.remove('show');
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', card.dataset.siteId || '');
+  }
+  requestAnimationFrame(() => {
+    if (draggedCardEl) draggedCardEl.classList.add('is-dragging');
+  });
+});
+
+$('overviewGrid').addEventListener('dragover', (e) => {
+  if (!isDraggingCard || !draggedCardEl) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+  const target = e.target.closest('.site-bento-card[data-site-id]');
+  if (!target || target === draggedCardEl) return;
+
+  const now = Date.now();
+  if (now - lastCardSwapAt < 90) return;
+
+  const grid = $('overviewGrid');
+  const cards = Array.from(grid.querySelectorAll('.site-bento-card[data-site-id]'));
+  const dragIdx = cards.indexOf(draggedCardEl);
+  const targetIdx = cards.indexOf(target);
+  if (dragIdx < 0 || targetIdx < 0) return;
+
+  lastCardSwapAt = now;
+  if (dragIdx < targetIdx) {
+    target.after(draggedCardEl);
+  } else {
+    target.before(draggedCardEl);
+  }
+});
+
+$('overviewGrid').addEventListener('drop', (e) => {
+  if (isDraggingCard) e.preventDefault();
+});
+
+$('overviewGrid').addEventListener('dragend', async () => {
+  if (!isDraggingCard) return;
+  if (draggedCardEl) draggedCardEl.classList.remove('is-dragging');
+  const orderedIds = Array.from($('overviewGrid').querySelectorAll('.site-bento-card[data-site-id]'))
+    .map((el) => el.dataset.siteId)
+    .filter(Boolean);
+  isDraggingCard = false;
+  draggedCardEl = null;
+  dragBlockedByControl = false;
+
+  const prevIds = (currentData && currentData.sites ? currentData.sites : []).map((s) => s.id);
+  const changed = orderedIds.length === prevIds.length && orderedIds.some((id, i) => id !== prevIds[i]);
+  if (changed) {
+    await chrome.runtime.sendMessage({ type: 'REORDER_SITES_ORDER', orderedIds });
+    await loadAll(false);
+    setToast('已更新站点排序（设置页与弹窗已同步）', 'ok');
+  }
+});
+
 $('btnOverviewAddSite').addEventListener('click', () => {
   switchTab('sites', true);
   startCreateNewSite(true);
@@ -1529,7 +1618,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.uiTheme) {
       applyThemeMode(changes.uiTheme.newValue || 'auto');
     }
-    if (changes.state || changes.sniffer || changes.sites || changes.globalConfig) {
+    if (!isDraggingCard && (changes.state || changes.sniffer || changes.sites || changes.globalConfig)) {
       loadAll(false);
     }
   }
