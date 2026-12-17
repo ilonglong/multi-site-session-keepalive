@@ -32,6 +32,45 @@ let lastData = null;
 let selectedLogSiteId = null; // site.id 或 '__system__'
 let lastViewedSiteId = null;  // 记住切换系统日志前正在看的站点，点系统日志可优雅切回
 let currentLevelFilter = 'ALL';
+let popupThemeMode = 'auto';
+
+const POPUP_THEME_ICONS = {
+  auto: '<svg class="ic-mini" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  light: '<svg class="ic-mini" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  dark: '<svg class="ic-mini" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+};
+const POPUP_THEME_TITLES = {
+  auto: '主题：跟随系统（点击切换暖纸浅色）',
+  light: '主题：暖纸浅色（点击切换暖曜石深色）',
+  dark: '主题：暖曜石深色（点击恢复跟随系统）'
+};
+const popupDarkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+function applyPopupTheme(mode) {
+  popupThemeMode = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
+  const resolved = popupThemeMode === 'auto'
+    ? (popupDarkMQ && popupDarkMQ.matches ? 'dark' : 'light')
+    : popupThemeMode;
+  document.documentElement.dataset.theme = resolved;
+  const btn = $('btnPopupTheme');
+  if (btn) {
+    btn.innerHTML = POPUP_THEME_ICONS[popupThemeMode];
+    btn.title = POPUP_THEME_TITLES[popupThemeMode];
+  }
+}
+
+async function initPopupTheme() {
+  try {
+    const cached = localStorage.getItem('kd_uiTheme');
+    if (cached) applyPopupTheme(cached);
+  } catch { /* ignore */ }
+  try {
+    const res = await chrome.storage.local.get(['uiTheme']);
+    applyPopupTheme((res && res.uiTheme) || 'auto');
+  } catch {
+    applyPopupTheme('auto');
+  }
+}
 
 function getActiveLogs() {
   if (!lastData) return [];
@@ -289,10 +328,24 @@ $('popupFilters').addEventListener('click', (e) => {
   renderLogs();
 });
 
+$('btnPopupTheme').addEventListener('click', async () => {
+  const order = ['auto', 'light', 'dark'];
+  const next = order[(order.indexOf(popupThemeMode) + 1) % order.length];
+  applyPopupTheme(next);
+  try { localStorage.setItem('kd_uiTheme', next); } catch { /* ignore */ }
+  await chrome.storage.local.set({ uiTheme: next }).catch(() => {});
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.state || changes.sites || changes.globalConfig || changes.sniffer)) {
-    refreshUI();
+  if (area === 'local') {
+    if (changes.uiTheme) {
+      applyPopupTheme(changes.uiTheme.newValue || 'auto');
+    }
+    if (changes.state || changes.sites || changes.globalConfig || changes.sniffer) {
+      refreshUI();
+    }
   }
 });
 
+initPopupTheme();
 refreshUI();

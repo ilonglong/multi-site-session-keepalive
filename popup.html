@@ -22,11 +22,39 @@
       --terracotta: #C26D3A;
       --terracotta-soft: #FDF1EA;
       --brick: #B83B3B;
+      --brick-soft: #FCF0F0;
+      --brick-border: #F2C9C9;
       --charcoal: #262320;
+      --charcoal-ink: #FAF8F5;
       --terminal-bg: #1C1917;
       --font-serif: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
       --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
       --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg-canvas: #161412;
+      --bg-track: #221F1C;
+      --bg-subtle: #282420;
+      --surface: #1E1B18;
+      --border: #302B26;
+      --border-strong: #433C35;
+      --ink: #F2EDE6;
+      --ink-secondary: #C6BEB4;
+      --ink-muted: #948C82;
+      --ink-faint: #676058;
+      --sage: #3FA688;
+      --sage-hover: #339175;
+      --sage-soft: rgba(63, 166, 136, 0.15);
+      --sage-border: rgba(63, 166, 136, 0.34);
+      --terracotta: #E08B5A;
+      --terracotta-soft: rgba(224, 139, 90, 0.15);
+      --brick: #EB6E6E;
+      --brick-soft: rgba(235, 110, 110, 0.14);
+      --brick-border: rgba(235, 110, 110, 0.34);
+      --charcoal: #EAE4DC;
+      --charcoal-ink: #161412;
+      --terminal-bg: #100E0C;
     }
 
     * { box-sizing: border-box; }
@@ -81,7 +109,7 @@
     .badge-on { background: var(--sage-soft); color: var(--sage); border: 1px solid var(--sage-border); }
     .badge-off { background: var(--bg-track); color: var(--ink-muted); border: 1px solid var(--border); }
     .badge-scan { background: var(--terracotta-soft); color: var(--terracotta); }
-    .badge-quiet { background: #F1F0EC; color: var(--ink-secondary); border: 1px solid var(--border-strong); }
+    .badge-quiet { background: var(--bg-subtle); color: var(--ink-secondary); border: 1px solid var(--border-strong); }
 
     .expired-bar {
       display: none;
@@ -91,8 +119,8 @@
       padding: 5px 10px;
       margin-bottom: 7px;
       border-radius: 9px;
-      background: #FCF0F0;
-      border: 1px solid #F2C9C9;
+      background: var(--brick-soft);
+      border: 1px solid var(--brick-border);
       color: var(--brick);
       font-size: 11px;
       flex-shrink: 0;
@@ -140,13 +168,35 @@
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.primary { background: var(--sage); color: #fff; border-color: var(--sage); }
     button.primary:hover { background: var(--sage-hover); }
-    button.dark { background: var(--charcoal); color: #FAF8F5; border-color: var(--charcoal); }
-    button.dark:hover { background: #141210; }
+    button.dark { background: var(--charcoal); color: var(--charcoal-ink); border-color: var(--charcoal); }
+    button.dark:hover { filter: brightness(0.92); }
     button.soft-sage { background: var(--sage-soft); color: var(--sage); border-color: var(--sage-border); }
-    button.soft-sage:hover:not(:disabled) { background: #DCECE6; }
-    button.soft-terra { background: var(--terracotta-soft); color: var(--terracotta); border-color: #F2D2BF; }
-    button.soft-terra:hover:not(:disabled) { background: #FBE5D8; }
+    button.soft-sage:hover:not(:disabled) { filter: brightness(0.95); }
+    button.soft-terra { background: var(--terracotta-soft); color: var(--terracotta); border-color: rgba(194, 109, 58, 0.35); }
+    button.soft-terra:hover:not(:disabled) { filter: brightness(0.95); }
     button.xs { padding: 4px 9px; font-size: 11px; }
+    .theme-mini {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+    }
+    .theme-mini:hover { color: var(--ink); border-color: var(--border-strong); }
+    .ic-mini {
+      width: 12px;
+      height: 12px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
 
     .site-card {
       background: var(--surface);
@@ -186,7 +236,7 @@
       white-space: nowrap;
       min-width: 0;
     }
-    .site-meta { font-size: 11px; color: var(--ink-muted); margin-top: 1px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .site-meta { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-muted); margin-top: 1px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .site-row-btns { display: flex; gap: 4px; flex-shrink: 0; }
     .dot {
       width: 7px;
@@ -195,7 +245,16 @@
       display: inline-block;
       flex-shrink: 0;
     }
-    .dot-ok { background: var(--sage); }
+    .dot-ok {
+      background: var(--sage);
+      box-shadow: 0 0 0 0 rgba(31, 92, 75, 0.35);
+      animation: dotPulse 3s ease-out infinite;
+    }
+    @keyframes dotPulse {
+      0% { box-shadow: 0 0 0 0 rgba(63, 166, 136, 0.45); }
+      70% { box-shadow: 0 0 0 5px rgba(63, 166, 136, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(63, 166, 136, 0); }
+    }
     .dot-warn { background: var(--terracotta); }
     .dot-err { background: var(--brick); }
     .dot-idle { background: var(--ink-faint); }
@@ -266,7 +325,7 @@
       background: var(--surface);
       color: var(--ink-muted);
     }
-    .fbtn.active { background: var(--ink); color: #FAF8F5; border-color: var(--ink); }
+    .fbtn.active { background: var(--ink); color: var(--bg-canvas); border-color: var(--ink); }
     .log-tools { display: flex; gap: 5px; }
     .log-tools button { padding: 3px 9px; font-size: 11px; }
 
@@ -280,6 +339,7 @@
       padding: 9px 11px;
       border-radius: 11px;
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 11.5px;
       line-height: 1.55;
       word-break: break-word;
@@ -313,6 +373,7 @@
       <span id="statusBadge" class="badge badge-off">加载中</span>
     </div>
     <div class="top-btns">
+      <button id="btnPopupTheme" class="theme-mini" title="切换主题" aria-label="切换主题"></button>
       <button id="btnEnableAll" class="soft-sage xs">全部开启</button>
       <button id="btnDisableAll" class="soft-terra xs">全部暂停</button>
       <button id="btnManualAll" class="primary xs">全部手动保活</button>

@@ -39,10 +39,68 @@ function fmtAgo(ts) {
   return `${Math.floor(sec / 3600)}小时${Math.floor((sec % 3600) / 60)}分前`;
 }
 
+let toastHideTimer = null;
+let currentThemeMode = 'auto';
+
+const THEME_ICONS = {
+  auto: '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  light: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  dark: '<svg class="ic" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+};
+const THEME_LABELS = {
+  auto: '跟随系统主题（点击切换为暖纸浅色）',
+  light: '暖纸浅色主题（点击切换为暖曜石深色）',
+  dark: '暖曜石深色主题（点击恢复跟随系统）'
+};
+
+const darkMediaQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+function applyThemeMode(mode) {
+  currentThemeMode = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
+  const resolved = currentThemeMode === 'auto'
+    ? (darkMediaQuery && darkMediaQuery.matches ? 'dark' : 'light')
+    : currentThemeMode;
+  document.documentElement.dataset.theme = resolved;
+  const btn = $('btnThemeToggle');
+  if (btn) {
+    btn.innerHTML = THEME_ICONS[currentThemeMode];
+    btn.title = THEME_LABELS[currentThemeMode];
+  }
+}
+
+async function initTheme() {
+  try {
+    const cached = localStorage.getItem('kd_uiTheme');
+    if (cached) applyThemeMode(cached);
+  } catch { /* ignore */ }
+  try {
+    const res = await chrome.storage.local.get(['uiTheme']);
+    if (res && res.uiTheme) {
+      applyThemeMode(res.uiTheme);
+      try { localStorage.setItem('kd_uiTheme', res.uiTheme); } catch { /* ignore */ }
+    } else {
+      applyThemeMode('auto');
+    }
+  } catch {
+    applyThemeMode('auto');
+  }
+  if (darkMediaQuery && darkMediaQuery.addEventListener) {
+    darkMediaQuery.addEventListener('change', () => {
+      if (currentThemeMode === 'auto') applyThemeMode('auto');
+    });
+  }
+}
+
 function setToast(text, kind = 'ok') {
-  const el = $('saveToast');
-  el.textContent = text;
-  el.className = `toast-bar toast-${kind}`;
+  const el = $('floatingToast');
+  const txt = $('floatingToastText');
+  if (!el || !txt) return;
+  txt.textContent = text;
+  el.className = `floating-toast toast-${kind} show`;
+  if (toastHideTimer) clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => {
+    el.classList.remove('show');
+  }, 3200);
 }
 
 function normalizeDomain(raw) {
@@ -120,7 +178,25 @@ function confirmDiscardIfDirty() {
   return confirm(`「${name}」有未保存的修改，确定放弃修改并继续吗？`);
 }
 
-// ---------- 页签切换 ----------
+// ---------- #9 页签滑动指示器与页签切换 ----------
+function updateTabSlider(animate = true) {
+  const bar = $('tabBar');
+  const slider = $('tabSlider');
+  if (!bar || !slider) return;
+  const activeBtn = bar.querySelector('.tab-btn.active');
+  if (!activeBtn) return;
+
+  if (!animate) slider.classList.add('no-anim');
+  slider.style.width = `${activeBtn.offsetWidth}px`;
+  slider.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+  slider.classList.add('ready');
+  if (!animate) {
+    // 强制重排后恢复过渡
+    void slider.offsetWidth;
+    slider.classList.remove('no-anim');
+  }
+}
+
 function switchTab(tabName, skipDirtyCheck = false) {
   const valid = ['overview', 'sites', 'sniffer', 'strategy', 'logs'];
   const target = valid.includes(tabName) ? tabName : 'overview';
@@ -137,6 +213,8 @@ function switchTab(tabName, skipDirtyCheck = false) {
     const panel = $(`panel-${name}`);
     if (panel) panel.classList.toggle('active', name === target);
   });
+  requestAnimationFrame(() => updateTabSlider(true));
+
   const baseHash = `#${target}`;
   if (!location.hash.startsWith(baseHash)) {
     history.replaceState(null, '', baseHash);
@@ -327,17 +405,27 @@ function estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt, inQui
 function renderPulseBarsHtml(pulses) {
   const list = Array.isArray(pulses) ? pulses.slice(-16) : [];
   const padCount = Math.max(0, 16 - list.length);
+  const maxMs = Math.max(240, ...list.map((p) => (p && p.ok && p.ms > 0 ? p.ms : 0)));
   const bars = [];
   for (let i = 0; i < padCount; i++) {
-    bars.push('<span class="pbar" title="暂无记录"></span>');
+    bars.push('<span class="pbar" style="--bar-h:26%;" data-spark-kind="empty" data-spark-tip="暂无记录"></span>');
   }
-  for (const p of list) {
+  list.forEach((p, idx) => {
+    const isLatest = idx === list.length - 1;
     const cls = p.ok ? 'pbar-ok' : (p.expired ? 'pbar-exp' : 'pbar-warn');
+    const kind = p.ok ? 'ok' : (p.expired ? 'exp' : 'warn');
     const stText = p.ok ? '保活成功' : (p.expired ? '会话失效' : '请求异常');
     const msText = p.ms > 0 ? ` · ${p.ms}ms` : '';
     const tip = `${fmtLogTime({ ts: p.ts })} · ${stText}${msText}`;
-    bars.push(`<span class="pbar ${cls}" title="${escapeHtml(tip)}"></span>`);
-  }
+    // 延迟柱状 Sparkline：成功按相对耗时映射 38%~100%，异常固定 88% 醒目提示
+    let pct = 52;
+    if (!p.ok) {
+      pct = 88;
+    } else if (p.ms > 0) {
+      pct = Math.round(38 + Math.min(1, p.ms / maxMs) * 62);
+    }
+    bars.push(`<span class="pbar ${cls}${isLatest ? ' pbar-latest' : ''}" style="--bar-h:${pct}%;" data-spark-kind="${kind}" data-spark-tip="${escapeHtml(tip)}"></span>`);
+  });
   return bars.join('');
 }
 
@@ -448,8 +536,13 @@ function renderHeaderAndOverview(data) {
       const envTagHtml = renderEnvTagHtml(s.envTag);
 
       const fullSubTitle = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
+      const cardClasses = [
+        'site-bento-card',
+        (!s.enabled || item.tabCount === 0) ? 'is-inactive' : '',
+        item.expired ? 'is-expired' : ''
+      ].filter(Boolean).join(' ');
 
-      return `<div class="site-bento-card">
+      return `<div class="${cardClasses}">
         <div class="site-bento-head">
           <div class="site-bento-top">
             <span class="site-bento-name">${escapeHtml(s.name)}</span>
@@ -501,15 +594,15 @@ function renderHeaderAndOverview(data) {
             闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m · 续期 ${fmtAgo(item.lastSuccess)}
           </div>
           <div class="action-capsule">
-            <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${!s.siteUrl && item.tabCount === 0 ? 'disabled title="通配符域名无固定入口地址"' : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(s.siteUrl || s.domain)}`}"`}>打开</button>
+            <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${!s.siteUrl && item.tabCount === 0 ? 'disabled title="通配符域名无固定入口地址"' : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(s.siteUrl || s.domain)}`}"`}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
             <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-ping="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}>手动保活</button>
+            <button class="cap-btn" data-ov-ping="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}><svg class="ic ic-xs" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>手动保活</button>
             <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}">探测</button>
+            <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>探测</button>
             <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-logs="${escapeHtml(s.id)}">日志</button>
+            <button class="cap-btn" data-ov-logs="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>日志</button>
             <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-edit="${escapeHtml(s.id)}">编辑</button>
+            <button class="cap-btn" data-ov-edit="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑</button>
           </div>
         </div>
       </div>`;
@@ -868,6 +961,8 @@ async function loadAll(initForms = false) {
     fillGlobalForm(data.globalConfig);
   }
   renderLogsTab(data);
+  // 徽章数字变动可能改变页签宽度，轻量校准滑动指示器
+  requestAnimationFrame(() => updateTabSlider(false));
 }
 
 function startSniffCountdown() {
@@ -929,13 +1024,46 @@ $('btnDisableAll').addEventListener('click', async () => {
 });
 
 $('btnManualAll').addEventListener('click', async () => {
-  $('btnManualAll').disabled = true;
-  $('btnManualAll').textContent = '执行中...';
+  const btn = $('btnManualAll');
+  const label = btn.querySelector('span');
+  btn.disabled = true;
+  if (label) label.textContent = '执行中...';
   await chrome.runtime.sendMessage({ type: 'MANUAL_PING' });
-  $('btnManualAll').disabled = false;
-  $('btnManualAll').textContent = '全部手动保活';
+  btn.disabled = false;
+  if (label) label.textContent = '全部手动保活';
   await loadAll(false);
   setToast('已触发全部在线站点的手动保活', 'ok');
+});
+
+// #11 主题切换（auto -> light -> dark）
+$('btnThemeToggle').addEventListener('click', async () => {
+  const order = ['auto', 'light', 'dark'];
+  const next = order[(order.indexOf(currentThemeMode) + 1) % order.length];
+  applyThemeMode(next);
+  try { localStorage.setItem('kd_uiTheme', next); } catch { /* ignore */ }
+  await chrome.storage.local.set({ uiTheme: next }).catch(() => {});
+  const nameMap = { auto: '跟随系统', light: '暖纸浅色', dark: '暖曜石深色' };
+  setToast(`主题已切换：${nameMap[next]}`, 'ok');
+});
+
+// #8 Sparkline 延迟柱精致自定义深色悬浮提示
+$('overviewGrid').addEventListener('mouseover', (e) => {
+  const bar = e.target.closest('.pbar[data-spark-tip]');
+  const tip = $('sparkTooltip');
+  if (!bar || !tip) return;
+  const rect = bar.getBoundingClientRect();
+  $('sparkTipText').textContent = bar.dataset.sparkTip || '';
+  $('sparkTipDot').className = `st-dot st-${bar.dataset.sparkKind || 'empty'}`;
+  tip.style.left = `${rect.left + rect.width / 2}px`;
+  tip.style.top = `${rect.top}px`;
+  tip.classList.add('show');
+});
+
+$('overviewGrid').addEventListener('mouseout', (e) => {
+  const bar = e.target.closest('.pbar[data-spark-tip]');
+  if (!bar) return;
+  const tip = $('sparkTooltip');
+  if (tip) tip.classList.remove('show');
 });
 
 $('btnOverviewAddSite').addEventListener('click', () => {
@@ -1397,13 +1525,46 @@ $('btnExportLog').addEventListener('click', () => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.state || changes.sniffer || changes.sites || changes.globalConfig)) {
-    loadAll(false);
+  if (area === 'local') {
+    if (changes.uiTheme) {
+      applyThemeMode(changes.uiTheme.newValue || 'auto');
+    }
+    if (changes.state || changes.sniffer || changes.sites || changes.globalConfig) {
+      loadAll(false);
+    }
   }
 });
 
+// #17 键盘快捷键：Cmd/Ctrl + S 保存当前配置；1–5 切换页签
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+    if ($('panel-sites') && $('panel-sites').classList.contains('active')) {
+      e.preventDefault();
+      $('btnSaveSite').click();
+    } else if ($('panel-strategy') && $('panel-strategy').classList.contains('active')) {
+      e.preventDefault();
+      $('btnSaveGlobal').click();
+    }
+    return;
+  }
+
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) {
+    return;
+  }
+  const tabByKey = { '1': 'overview', '2': 'sites', '3': 'sniffer', '4': 'strategy', '5': 'logs' };
+  if (tabByKey[e.key]) {
+    e.preventDefault();
+    switchTab(tabByKey[e.key]);
+  }
+});
+
+window.addEventListener('resize', () => updateTabSlider(false));
+
 // 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
 async function bootstrap() {
+  await initTheme();
   const rawHash = (location.hash || '#overview').replace(/^#/, '');
   const [tabPart, targetSiteId] = rawHash.split(':');
   if (targetSiteId) {
@@ -1412,6 +1573,7 @@ async function bootstrap() {
     if (tabPart === 'logs') selectedLogSiteId = decodeURIComponent(targetSiteId);
   }
   switchTab(tabPart || 'overview', true);
+  requestAnimationFrame(() => updateTabSlider(false));
   await loadAll(true);
 }
 
