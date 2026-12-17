@@ -583,6 +583,18 @@
       letter-spacing: 0.02em;
       flex-shrink: 0;
     }
+    .popup-version {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      padding: 0 6px;
+      border-radius: 999px;
+      margin-left: 4px;
+    }
   </style>
 </head>
 <body>
@@ -647,7 +659,7 @@
   </div>
   <div id="logsBox" class="logs"></div>
 
-  <div class="popup-footer">Designed &amp; Crafted by Juno · &copy; 2026 Juno</div>
+  <div class="popup-footer">Designed &amp; Crafted by Juno · &copy; 2026 Juno <span id="popupVersion" class="popup-version"></span></div>
 
   <div id="popupSparkTooltip" class="popup-spark-tooltip" aria-hidden="true">
     <span id="popupSparkDot" class="st-dot"></span>

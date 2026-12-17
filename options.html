@@ -171,6 +171,21 @@
       gap: 10px;
       flex-wrap: wrap;
     }
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      line-height: 1.4;
+      color: var(--ink-muted);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
     .brand-sub {
       font-size: 12.5px;
       color: var(--ink-muted);
@@ -1948,6 +1963,7 @@
         <div class="brand-text">
           <h1>
             多站点会话保活助手
+            <span id="optionsVersion" class="version-pill"></span>
             <span id="statusPill" class="status-pill pill-off"><span class="sdot"></span><span id="statusPillText">加载中</span></span>
           </h1>
           <div class="brand-sub">静默守护每一次云端会话 · 跨页签后台稳定续期</div>
@@ -2474,7 +2490,7 @@
     <!-- 出版物式页脚版权栏 -->
     <footer class="colophon">
       <div class="colophon-inner">
-        Designed &amp; Crafted by <strong>Juno</strong> · &copy; 2026 Juno · Multi-Site Session Keep-Alive
+        Designed &amp; Crafted by <strong>Juno</strong> · &copy; 2026 Juno · Multi-Site Session Keep-Alive <span id="optionsFooterVersion" style="font-family:var(--font-mono);font-size:11px;opacity:0.85;"></span>
         <span style="margin-left:10px;opacity:0.75;">快捷键：1–5 切页 · ⌘/Ctrl+S 保存</span>
       </div>
     </footer>

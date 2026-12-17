@@ -1994,8 +1994,9 @@ $('btnExportAll').addEventListener('click', () => {
         return cleaned;
       })
     : selectedSites;
+  const manifestVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '2.8.0';
   const bundle = {
-    version: '2.8.0',
+    version: manifestVer,
     author: 'Juno',
     sanitized: sanitize,
     exportedAt: new Date().toISOString(),
@@ -2163,7 +2164,20 @@ window.addEventListener('resize', () => updateTabSlider(false));
 
 // 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
 async function bootstrap() {
-  await initTheme();
+  await function initAppVersion() {
+  try {
+    const ver = chrome.runtime.getManifest && chrome.runtime.getManifest().version;
+    if (!ver) return;
+    const text = `v${ver}`;
+    const topEl = $('optionsVersion');
+    const footEl = $('optionsFooterVersion');
+    if (topEl) topEl.textContent = text;
+    if (footEl) footEl.textContent = `· ${text}`;
+  } catch { /* ignore */ }
+}
+
+initAppVersion();
+initTheme();
   const rawHash = (location.hash || '#overview').replace(/^#/, '');
   const [tabPart, targetSiteId] = rawHash.split(':');
   if (targetSiteId) {

@@ -560,5 +560,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+function initPopupVersion() {
+  const el = $('popupVersion');
+  if (!el) return;
+  try {
+    const ver = chrome.runtime.getManifest && chrome.runtime.getManifest().version;
+    if (ver) el.textContent = `v${ver}`;
+  } catch { /* ignore */ }
+}
+
+initPopupVersion();
 initPopupTheme();
 refreshUI();
