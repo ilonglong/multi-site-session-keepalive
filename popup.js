@@ -260,7 +260,10 @@ function renderSitesAndLogContext() {
         </div>
         <div class="site-row-btns">
           <button class="${openBtnClass}" data-open-site="${escapeHtml(s.id)}" ${!canOpen ? 'disabled' : ''} title="${escapeHtml(openTitle)}">打开</button>
-          <button class="xs" data-ping-site="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}>手动保活</button>
+          <label class="popup-switch" title="${s.enabled ? '保活已开启（点击暂停）' : '保活已暂停（点击开启）'}">
+            <input type="checkbox" data-toggle-site="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} aria-label="${escapeHtml(s.name)}保活开关" />
+            <span class="popup-switch-track"></span>
+          </label>
           <button class="xs" data-edit-site="${escapeHtml(s.id)}" title="直达该网站设置页">编辑</button>
         </div>
       </div>`;
@@ -334,8 +337,12 @@ async function refreshUI() {
   renderSitesAndLogContext();
 }
 
-// 站点行交互：打开 / 手动保活 / 编辑 / 点击整行切换对应日志
+// 站点行交互：打开 / 保活开关 / 编辑 / 点击整行切换对应日志
 $('sitesBox').addEventListener('click', async (e) => {
+  if (e.target.closest('label.popup-switch, input[data-toggle-site]')) {
+    e.stopPropagation();
+    return;
+  }
   const openBtn = e.target.closest('button[data-open-site]');
   if (openBtn) {
     e.stopPropagation();
@@ -352,17 +359,6 @@ $('sitesBox').addEventListener('click', async (e) => {
     });
     return;
   }
-  const pingBtn = e.target.closest('button[data-ping-site]');
-  if (pingBtn) {
-    e.stopPropagation();
-    const siteId = pingBtn.dataset.pingSite;
-    selectedLogSiteId = siteId;
-    pingBtn.disabled = true;
-    pingBtn.textContent = '执行中';
-    await chrome.runtime.sendMessage({ type: 'MANUAL_PING', siteId });
-    await refreshUI();
-    return;
-  }
   const row = e.target.closest('.site-row[data-select-site]');
   if (row) {
     selectedLogSiteId = row.dataset.selectSite;
@@ -370,9 +366,18 @@ $('sitesBox').addEventListener('click', async (e) => {
   }
 });
 
+// 单站点保活开关切换
+$('sitesBox').addEventListener('change', async (e) => {
+  const sw = e.target.closest('input[data-toggle-site]');
+  if (!sw) return;
+  const siteId = sw.dataset.toggleSite;
+  await chrome.runtime.sendMessage({ type: 'TOGGLE_SITE', siteId, enabled: sw.checked });
+  await refreshUI();
+});
+
 // 弹窗站点列表上下拖拽排序（与设置页实时同步）
 $('sitesBox').addEventListener('mousedown', (e) => {
-  popupDragBlocked = !!e.target.closest('button');
+  popupDragBlocked = !!e.target.closest('button, input, label.popup-switch');
 });
 
 $('sitesBox').addEventListener('dragstart', (e) => {
