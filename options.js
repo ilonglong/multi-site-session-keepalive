@@ -1143,25 +1143,64 @@ $('btnThemeToggle').addEventListener('click', async () => {
   setToast(`主题已切换：${nameMap[next]}`, 'ok');
 });
 
-// #8 Sparkline 延迟柱精致自定义深色悬浮提示
-$('overviewGrid').addEventListener('mouseover', (e) => {
-  const bar = e.target.closest('.pbar[data-spark-tip]');
-  const tip = $('sparkTooltip');
-  if (!bar || !tip) return;
-  const rect = bar.getBoundingClientRect();
-  $('sparkTipText').textContent = bar.dataset.sparkTip || '';
-  $('sparkTipDot').className = `st-dot st-${bar.dataset.sparkKind || 'empty'}`;
-  tip.style.left = `${rect.left + rect.width / 2}px`;
-  tip.style.top = `${rect.top}px`;
-  tip.classList.add('show');
-});
+// #8 Sparkline 延迟柱：鼠标滑动饱和度波浪渐显（无间隙闪烁）+ 深色悬浮提示
+let activePulseContainer = null;
 
-$('overviewGrid').addEventListener('mouseout', (e) => {
-  const bar = e.target.closest('.pbar[data-spark-tip]');
-  if (!bar) return;
+function clearPulseWave() {
+  if (activePulseContainer) {
+    activePulseContainer.classList.remove('is-hovering');
+    activePulseContainer.querySelectorAll('.pbar[data-dist]').forEach((b) => {
+      delete b.dataset.dist;
+    });
+    activePulseContainer = null;
+  }
   const tip = $('sparkTooltip');
   if (tip) tip.classList.remove('show');
+}
+
+$('overviewGrid').addEventListener('mousemove', (e) => {
+  if (isDraggingCard) {
+    clearPulseWave();
+    return;
+  }
+  const container = e.target.closest('.pulse-bars');
+  if (!container) {
+    if (activePulseContainer) clearPulseWave();
+    return;
+  }
+
+  if (activePulseContainer && activePulseContainer !== container) {
+    clearPulseWave();
+  }
+  activePulseContainer = container;
+  container.classList.add('is-hovering');
+
+  const bars = Array.from(container.querySelectorAll('.pbar'));
+  if (bars.length === 0) return;
+
+  // 直接按鼠标横坐标定位最近柱子，跨越柱间距时零闪烁、顺滑连续
+  const cRect = container.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(0.9999, (e.clientX - cRect.left) / Math.max(1, cRect.width)));
+  const focusIdx = Math.min(bars.length - 1, Math.floor(ratio * bars.length));
+
+  bars.forEach((b, i) => {
+    const d = Math.abs(i - focusIdx);
+    b.dataset.dist = d <= 3 ? String(d) : 'far';
+  });
+
+  const bar = bars[focusIdx];
+  const tip = $('sparkTooltip');
+  if (bar && tip) {
+    const rect = bar.getBoundingClientRect();
+    $('sparkTipText').textContent = bar.dataset.sparkTip || '';
+    $('sparkTipDot').className = `st-dot st-${bar.dataset.sparkKind || 'empty'}`;
+    tip.style.left = `${rect.left + rect.width / 2}px`;
+    tip.style.top = `${rect.top}px`;
+    tip.classList.add('show');
+  }
 });
+
+$('overviewGrid').addEventListener('mouseleave', clearPulseWave);
 
 // 概览页 Bento 卡片上下左右拖拽排序（与弹窗实时同步）
 $('overviewGrid').addEventListener('mousedown', (e) => {

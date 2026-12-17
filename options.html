@@ -867,44 +867,85 @@
     .sm-v.sage { color: var(--sage); }
     .sm-v.terra { color: var(--terracotta); }
 
-    /* #8 单站点延迟柱状 Sparkline + 精致自定义深色悬浮提示 */
+    /* #8 单站点延迟柱状 Sparkline：静默低饱和 + 悬停波浪渐显 + 底部基线对齐 */
     .pulse-row {
       display: flex;
-      align-items: center;
+      align-items: flex-end;
       justify-content: space-between;
       gap: 10px;
     }
-    .pulse-label { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+    .pulse-label {
+      font-size: 11px;
+      line-height: 1;
+      padding-bottom: 1px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
     .pulse-bars {
       flex: 1;
       display: grid;
       grid-template-columns: repeat(16, 1fr);
-      gap: 4px;
-      height: 24px;
+      gap: 5px;
+      height: 22px;
       align-items: end;
+      cursor: pointer;
     }
     .pbar {
       height: var(--bar-h, 28%);
       min-height: 5px;
       border-radius: 3px 3px 2px 2px;
       background: var(--bg-track);
+      opacity: 0.62;
       transform-origin: bottom center;
-      transition: transform 0.15s ease, filter 0.15s ease;
-      cursor: default;
+      transition:
+        opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        filter 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.22s ease;
+      cursor: pointer;
     }
-    .pbar:hover {
-      transform: scaleY(1.14);
-      filter: brightness(1.12);
+    .pbar-ok { background: var(--sage); opacity: 0.30; filter: saturate(0.45); }
+    .pbar-warn { background: var(--terracotta); opacity: 0.38; filter: saturate(0.48); }
+    .pbar-exp { background: var(--brick); opacity: 0.42; filter: saturate(0.52); }
+
+    /* 悬停聚光波浪：命中柱 100% 饱和，向两侧逐级优雅递减 */
+    .pulse-bars.is-hovering .pbar[data-dist="0"] {
+      opacity: 1;
+      filter: saturate(1.12);
+      transform: scaleY(1.22);
+      box-shadow: 0 2px 6px rgba(28, 25, 23, 0.16);
     }
-    .pbar-ok { background: var(--sage); }
-    .pbar-warn { background: var(--terracotta); }
-    .pbar-exp { background: var(--brick); }
+    .pulse-bars.is-hovering .pbar[data-spark-kind="empty"][data-dist="0"] {
+      opacity: 0.92;
+      filter: none;
+      box-shadow: none;
+    }
+    .pulse-bars.is-hovering .pbar[data-dist="1"] {
+      opacity: 0.76;
+      filter: saturate(0.86);
+      transform: scaleY(1.11);
+    }
+    .pulse-bars.is-hovering .pbar[data-dist="2"] {
+      opacity: 0.56;
+      filter: saturate(0.64);
+      transform: scaleY(1.05);
+    }
+    .pulse-bars.is-hovering .pbar[data-dist="3"] {
+      opacity: 0.40;
+      filter: saturate(0.48);
+      transform: scaleY(1.01);
+    }
+    .pulse-bars.is-hovering .pbar[data-dist="far"] {
+      opacity: 0.24;
+      filter: saturate(0.32);
+      transform: scaleY(1);
+    }
     .pbar-latest {
       animation: barGrow 0.36s cubic-bezier(0.22, 1, 0.36, 1);
     }
     @keyframes barGrow {
-      from { transform: scaleY(0.15); opacity: 0.4; }
-      to { transform: scaleY(1); opacity: 1; }
+      from { transform: scaleY(0.15); opacity: 0.12; }
+      to { transform: scaleY(1); }
     }
 
     .spark-tooltip {
@@ -926,7 +967,7 @@
       box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
       opacity: 0;
       transform: translate(-50%, calc(-100% - 6px));
-      transition: opacity 0.12s ease, transform 0.12s ease;
+      transition: left 0.11s ease-out, top 0.11s ease-out, opacity 0.14s ease, transform 0.14s ease;
     }
     .spark-tooltip.show {
       opacity: 1;
