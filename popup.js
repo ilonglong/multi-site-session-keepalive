@@ -54,8 +54,17 @@ function renderLogs() {
       }).join('');
 }
 
+function renderEnvPillHtml(tag) {
+  const t = String(tag || '').trim();
+  if (!t) return '';
+  let cls = 'env-pill-default';
+  if (/生产|正式|prod/i.test(t)) cls = 'env-pill-prod';
+  else if (/测试|沙箱|预发|test|uat|dev/i.test(t)) cls = 'env-pill-test';
+  return `<span class="env-pill ${cls}">${escapeHtml(t)}</span>`;
+}
+
 function renderSitesAndLogContext() {
-  const { siteSummaries, systemLogs } = lastData;
+  const { siteSummaries, systemLogs, inQuietHours } = lastData;
 
   const validIds = new Set(siteSummaries.map((s) => s.site.id));
   validIds.add('__system__');
@@ -83,6 +92,9 @@ function renderSitesAndLogContext() {
         } else if (item.failures > 0) {
           dotClass = 'dot-warn';
           statusText = `重试中(${item.failures})`;
+        } else if (inQuietHours) {
+          dotClass = 'dot-idle';
+          statusText = `${item.tabCount}页签静默中`;
         } else {
           dotClass = 'dot-ok';
           statusText = `${item.tabCount}页签运行中`;
@@ -100,6 +112,7 @@ function renderSitesAndLogContext() {
           <div class="site-name-line">
             <span class="dot ${dotClass}"></span>
             <span class="site-name">${escapeHtml(s.name)}</span>
+            ${renderEnvPillHtml(s.envTag)}
             <span class="site-domain" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.domain)}</span>
           </div>
           <div class="site-meta">${statusText} · 操作：${fmtAgo(item.lastActivity)} · 续期：${fmtAgo(item.lastSuccess)}</div>
@@ -138,7 +151,7 @@ function renderSitesAndLogContext() {
 async function refreshUI() {
   const data = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
   lastData = data;
-  const { sites, sniffer } = data;
+  const { sites, siteSummaries, sniffer, inQuietHours } = data;
   const enabledCount = (sites || []).filter((s) => s.enabled).length;
 
   const sniffing = sniffer && sniffer.activeUntil > Date.now();
@@ -149,6 +162,9 @@ async function refreshUI() {
   } else if (!sites || sites.length === 0 || enabledCount === 0) {
     badge.textContent = '全部暂停';
     badge.className = 'badge badge-off';
+  } else if (inQuietHours) {
+    badge.textContent = '静默中';
+    badge.className = 'badge badge-quiet';
   } else if (enabledCount === sites.length) {
     badge.textContent = '全部守护';
     badge.className = 'badge badge-on';
@@ -158,6 +174,19 @@ async function refreshUI() {
   }
   $('btnEnableAll').disabled = !sites || sites.length === 0 || enabledCount === sites.length;
   $('btnDisableAll').disabled = !sites || sites.length === 0 || enabledCount === 0;
+
+  // 会话失效一键打开重登条
+  const expiredItems = (siteSummaries || []).filter((x) => x.expired);
+  const expBar = $('popupExpiredBanner');
+  if (expBar) {
+    if (expiredItems.length > 0) {
+      const names = expiredItems.map((x) => x.site.name).join('、');
+      $('popupExpiredText').textContent = `⚠️ ${expiredItems.length} 个站点会话失效：${names}`;
+      expBar.classList.add('show');
+    } else {
+      expBar.classList.remove('show');
+    }
+  }
 
   renderSitesAndLogContext();
 }
@@ -206,6 +235,10 @@ $('btnSysLogs').addEventListener('click', () => {
     selectedLogSiteId = '__system__';
   }
   renderSitesAndLogContext();
+});
+
+$('btnPopupOpenExpired').addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'OPEN_EXPIRED_SITES' });
 });
 
 $('btnManualAll').addEventListener('click', async () => {

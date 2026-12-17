@@ -81,6 +81,46 @@
     .badge-on { background: var(--sage-soft); color: var(--sage); border: 1px solid var(--sage-border); }
     .badge-off { background: var(--bg-track); color: var(--ink-muted); border: 1px solid var(--border); }
     .badge-scan { background: var(--terracotta-soft); color: var(--terracotta); }
+    .badge-quiet { background: #F1F0EC; color: var(--ink-secondary); border: 1px solid var(--border-strong); }
+
+    .expired-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      margin-bottom: 7px;
+      border-radius: 9px;
+      background: #FCF0F0;
+      border: 1px solid #F2C9C9;
+      color: var(--brick);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+    .expired-bar.show { display: flex; }
+    .expired-bar button {
+      padding: 2px 9px;
+      font-size: 10.5px;
+      background: var(--brick);
+      color: #fff;
+      border-color: var(--brick);
+      flex-shrink: 0;
+    }
+    .expired-bar button:hover { background: #9B2F2F; color: #fff; }
+
+    .env-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 15px;
+      flex-shrink: 0;
+    }
+    .env-pill-prod { background: var(--sage-soft); color: var(--sage); border: 1px solid var(--sage-border); }
+    .env-pill-test { background: var(--terracotta-soft); color: var(--terracotta); border: 1px solid #F0D4C1; }
+    .env-pill-default { background: var(--bg-track); color: var(--ink-secondary); border: 1px solid var(--border); }
 
     .top-btns { display: flex; gap: 5px; align-items: center; }
 
@@ -231,9 +271,9 @@
     .log-tools button { padding: 3px 9px; font-size: 11px; }
 
     .logs {
-      flex: 1 1 210px;
-      min-height: 168px;
-      max-height: 270px;
+      flex: 1 1 190px;
+      min-height: 120px;
+      max-height: 260px;
       overflow-y: auto;
       background: var(--terminal-bg);
       color: #E7E5E4;
@@ -278,6 +318,12 @@
       <button id="btnManualAll" class="primary xs">全部手动保活</button>
       <button id="btnOpenOptions" class="dark xs">设置页</button>
     </div>
+  </div>
+
+  <!-- 会话失效一键打开重登条 -->
+  <div id="popupExpiredBanner" class="expired-bar">
+    <span id="popupExpiredText">检测到站点会话失效</span>
+    <button id="btnPopupOpenExpired">一键打开重登</button>
   </div>
 
   <!-- 各网站独立状态 -->

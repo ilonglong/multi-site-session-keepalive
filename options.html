@@ -789,9 +789,13 @@
     }
     .site-nav-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
     .site-nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
       text-align: left;
       width: 100%;
-      padding: 10px 12px;
+      padding: 9px 10px 9px 12px;
       border: 1px solid transparent;
       border-radius: 12px;
       background: var(--bg-canvas);
@@ -803,13 +807,14 @@
       background: var(--sage-soft);
       border-color: var(--sage-border);
     }
+    .site-nav-main { min-width: 0; flex: 1; }
     .site-nav-name {
       font-weight: 600;
       font-size: 13px;
       color: var(--ink);
       display: flex;
-      justify-content: space-between;
       align-items: center;
+      gap: 6px;
     }
     .site-nav-dom {
       font-family: var(--font-mono);
@@ -818,9 +823,132 @@
       margin-top: 2px;
       word-break: break-all;
     }
-    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .site-reorder-btns {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+      opacity: 0.45;
+      transition: opacity 0.15s ease;
+    }
+    .site-nav-item:hover .site-reorder-btns,
+    .site-nav-item.active .site-reorder-btns { opacity: 1; }
+    .reorder-btn {
+      padding: 0;
+      width: 20px;
+      height: 16px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-muted);
+      font-size: 10px;
+      line-height: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .reorder-btn:hover:not(:disabled) {
+      border-color: var(--sage-border);
+      color: var(--sage);
+      background: var(--sage-soft);
+    }
+    .reorder-btn:disabled { opacity: 0.25; cursor: not-allowed; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
     .dot-on { background: var(--sage); }
     .dot-off { background: var(--ink-faint); }
+
+    /* 环境标签与一键重登提示条 */
+    .env-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.5;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .env-tag-prod { background: var(--sage-soft); color: var(--sage); border: 1px solid var(--sage-border); }
+    .env-tag-test { background: var(--terracotta-soft); color: var(--terracotta); border: 1px solid #F0D4C1; }
+    .env-tag-default { background: var(--bg-track); color: var(--ink-secondary); border: 1px solid var(--border); }
+
+    .expired-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 16px;
+      margin-bottom: 14px;
+      border-radius: 14px;
+      background: var(--brick-soft);
+      border: 1px solid var(--brick-border);
+      color: var(--brick);
+      font-size: 13px;
+    }
+    .expired-banner.show { display: flex; }
+    .expired-banner strong { font-weight: 600; }
+
+    .pill-quiet {
+      background: #F1F0EC;
+      color: #57534E;
+      border: 1px solid var(--border-strong);
+    }
+    .pill-quiet .sdot { background: #78716C; }
+
+    /* 工作时段配置行 */
+    .work-hours-box {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .work-hours-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .work-hours-controls.disabled { opacity: 0.48; pointer-events: none; }
+    .work-hours-controls input[type="time"] {
+      padding: 5px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+    .work-hours-controls input[type="time"]:focus {
+      outline: none;
+      border-color: var(--sage);
+    }
+    .inline-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .inline-check input[type="checkbox"] {
+      accent-color: var(--sage);
+      width: 14px;
+      height: 14px;
+    }
+    .name-tag-grid {
+      display: grid;
+      grid-template-columns: 1fr 120px;
+      gap: 10px;
+    }
+    @media (max-width: 600px) { .name-tag-grid { grid-template-columns: 1fr; } }
 
     /* 页签 3：接口探测器 */
     .sniffer-bar {
@@ -1194,6 +1322,12 @@
         <button id="btnOverviewAddSite" class="sm top-btn-enable">+ 新增保活网站</button>
       </div>
 
+      <!-- 会话失效一键恢复条（仅在有站点失效时自动出现） -->
+      <div id="expiredBanner" class="expired-banner">
+        <span id="expiredBannerText">检测到有站点会话已失效，重新登录后将自动抓取新 Token 并恢复守护。</span>
+        <button id="btnOpenExpiredAll" class="sm danger">一键全部打开重登</button>
+      </div>
+
       <!-- 各网站专属实时保活总览卡片 -->
       <div id="overviewGrid" class="bento-sites">
         <div class="site-bento-card"><span class="muted">正在加载各站点实时保活总览...</span></div>
@@ -1233,9 +1367,21 @@
           </div>
 
           <div class="grid-2">
-            <div class="field">
-              <label for="sName">自定义显示名（弹窗与桌面通知使用）</label>
-              <input id="sName" class="text-normal" type="text" placeholder="例如：金蝶正式 / 公司 OA / CRM 后台" />
+            <div class="name-tag-grid">
+              <div class="field">
+                <label for="sName">自定义显示名（弹窗与通知使用）</label>
+                <input id="sName" class="text-normal" type="text" placeholder="例如：金蝶正式 / 公司 OA" />
+              </div>
+              <div class="field">
+                <label for="sEnvTag">环境标签（可选）</label>
+                <input id="sEnvTag" class="text-normal" type="text" maxlength="10" list="envTagPresets" placeholder="生产/测试" />
+                <datalist id="envTagPresets">
+                  <option value="生产"></option>
+                  <option value="测试"></option>
+                  <option value="办公"></option>
+                  <option value="工具"></option>
+                </datalist>
+              </div>
             </div>
             <div class="field">
               <div class="label-row">
@@ -1338,12 +1484,20 @@
                 <textarea id="sCustomHeaders" rows="2" placeholder='例如: {"lcid": "2052"}'></textarea>
               </div>
 
-              <div class="field" style="margin-bottom:0;">
+              <div class="field">
                 <div class="label-row">
                   <label for="sExpiredKeywords">该站点额外失效关键字（可选，逗号分隔）</label>
                   <span class="help-tip tip-left" tabindex="0" data-tip="用于补充该系统特有的鉴权失败返回特征（例如 errcode:40001 或 UNAUTH），会与「全局策略」中的失效关键字自动合并生效。">?</span>
                 </div>
                 <textarea id="sExpiredKeywords" rows="2" placeholder='可选，例如: "code":401,errcode:40001,token无效'></textarea>
+              </div>
+
+              <div class="field" style="margin-bottom:0;">
+                <div class="label-row">
+                  <label for="sSuccessKeywords">该站点成功白名单关键字（可选，防假 200）</label>
+                  <span class="help-tip tip-left" tabindex="0" data-tip="留空时不启用。填写后，接口返回 HTTP 200 时响应体必须至少包含其中一条关键字（如 &quot;success&quot;:true 或 &quot;code&quot;:0）才认定续期有效，彻底防范部分网站会话过期仍返回 200 空白页或错误 JSON 的“假成功”。">?</span>
+                </div>
+                <textarea id="sSuccessKeywords" rows="2" placeholder='留空即不限制；例如: "success":true,"code":0,"isSuccess":true'></textarea>
               </div>
             </div>
           </details>
@@ -1436,6 +1590,27 @@
         </div>
         <div id="notifTestResult" class="test-box" style="margin-bottom:14px;"></div>
 
+        <div class="work-hours-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label class="inline-check" style="font-weight:600;color:var(--ink);">
+              <input id="gWorkHoursEnabled" type="checkbox" />
+              <span>仅在工作时段内自动保活（夜间/休息时间静默）</span>
+              <span class="help-tip tip-left" tabindex="0" data-tip="开启后，在非工作时段（如下班后、深夜或周末）将自动静默不发请求，既减少夜间无意义日志与休眠报错，又不影响你随时点击「手动保活」。支持跨午夜时段（如 22:00 ~ 06:00）。">?</span>
+            </label>
+            <span class="muted">关闭则 24 小时全天守护</span>
+          </div>
+          <div id="workHoursControls" class="work-hours-controls">
+            <span class="muted">生效时段</span>
+            <input id="gWorkStart" type="time" value="08:30" />
+            <span class="muted">至</span>
+            <input id="gWorkEnd" type="time" value="20:30" />
+            <label class="inline-check" style="margin-left:6px;">
+              <input id="gWorkWeekdaysOnly" type="checkbox" />
+              <span>仅工作日（周一至周五）</span>
+            </label>
+          </div>
+        </div>
+
         <h2 style="margin-top:16px;">全局异常重试与失效关键字</h2>
         <p class="desc">单个网站的闲置阈值与保活间隔请在「网站与接口管理」中分别配置；此处为所有网站共享的异常重试与超时参数。</p>
 
@@ -1486,6 +1661,12 @@
       <div class="card">
         <h2>全部配置备份与重置</h2>
         <p class="desc">导出或导入所有网站和全局参数（不含任何账号、密码或 Cookie）。</p>
+        <div style="margin-bottom:12px;">
+          <label class="inline-check">
+            <input id="chkSanitizeExport" type="checkbox" checked />
+            <span>导出时自动脱敏（清空请求体 / 请求头 / 查询参数中的个人 Token，适合分享给同事）</span>
+          </label>
+        </div>
         <div class="btn-row">
           <button id="btnExportAll">导出配置 (JSON)</button>
           <button id="btnImportAll">导入配置 (JSON)</button>

@@ -162,12 +162,98 @@ function checkSiteIntervalWarn() {
   $('sIntervalWarn').style.display = v < 3 ? 'block' : 'none';
 }
 
+const EXPORT_TOKEN_KEY_RE = /(token|csrf|xsrf|auth|ticket|session|sid|signature|sign|nonce|pageid|access_token|id_token|jwt)/i;
+
+function sanitizeJsonTokens(obj) {
+  if (Array.isArray(obj)) return obj.map(sanitizeJsonTokens);
+  if (obj && typeof obj === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (EXPORT_TOKEN_KEY_RE.test(k) && typeof v === 'string') {
+        out[k] = '';
+      } else {
+        out[k] = sanitizeJsonTokens(v);
+      }
+    }
+    return out;
+  }
+  return obj;
+}
+
+function sanitizeSiteForExport(site) {
+  const copy = { ...site };
+  // 1) 脱敏 endpointPath 查询参数中的 Token
+  if (copy.endpointPath && copy.endpointPath.includes('?')) {
+    try {
+      const u = new URL(copy.endpointPath, 'https://placeholder.local');
+      let changed = false;
+      for (const [k] of Array.from(u.searchParams.entries())) {
+        if (EXPORT_TOKEN_KEY_RE.test(k)) {
+          u.searchParams.set(k, '');
+          changed = true;
+        }
+      }
+      if (changed) copy.endpointPath = u.pathname + u.search;
+    } catch {
+      // ignore
+    }
+  }
+  // 2) 脱敏 postBody
+  const rawBody = String(copy.postBody || '').trim();
+  if (rawBody) {
+    if (rawBody.startsWith('{') || rawBody.startsWith('[')) {
+      try {
+        copy.postBody = JSON.stringify(sanitizeJsonTokens(JSON.parse(rawBody)));
+      } catch {
+        // ignore
+      }
+    } else if (rawBody.includes('=')) {
+      try {
+        const params = new URLSearchParams(rawBody);
+        let changed = false;
+        for (const [k] of Array.from(params.entries())) {
+          if (EXPORT_TOKEN_KEY_RE.test(k)) {
+            params.set(k, '');
+            changed = true;
+          }
+        }
+        if (changed) copy.postBody = params.toString();
+      } catch {
+        // ignore
+      }
+    }
+  }
+  // 3) 脱敏 customHeaders
+  const rawHdr = String(copy.customHeaders || '').trim();
+  if (rawHdr) {
+    try {
+      const parsed = JSON.parse(rawHdr);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        copy.customHeaders = JSON.stringify(sanitizeJsonTokens(parsed));
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return copy;
+}
+
+function renderEnvTagHtml(tag) {
+  const t = String(tag || '').trim();
+  if (!t) return '';
+  let cls = 'env-tag-default';
+  if (/生产|正式|prod/i.test(t)) cls = 'env-tag-prod';
+  else if (/测试|沙箱|预发|test|uat|dev/i.test(t)) cls = 'env-tag-test';
+  return `<span class="env-tag ${cls}">${escapeHtml(t)}</span>`;
+}
+
 function updateAdvSummary() {
   const parts = [];
   const method = $('sMethod').value;
   const body = ($('sPostBody').value || '').trim();
   const hdrs = ($('sCustomHeaders').value || '').trim();
   const extraKw = ($('sExpiredKeywords').value || '').trim();
+  const okKw = ($('sSuccessKeywords').value || '').trim();
 
   if (method === 'POST' && body && body !== '{}') parts.push(`POST 体 ${body.length} 字符`);
   if (hdrs) {
@@ -179,6 +265,7 @@ function updateAdvSummary() {
     }
   }
   if (extraKw) parts.push('含单站失效词');
+  if (okKw) parts.push('含成功白名单');
   $('advSummaryMeta').textContent = parts.length > 0 ? parts.join(' · ') : '使用默认参数';
 }
 
@@ -202,11 +289,12 @@ function formatCountdownSec(totalSec) {
   return `${m}分${String(s).padStart(2, '0')}秒`;
 }
 
-function estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt) {
+function estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt, inQuietHours = false) {
   const s = item.site;
   if (!s.enabled) return '已暂停';
   if (item.tabCount === 0) return '未打开';
   if (item.expired) return '待重登';
+  if (inQuietHours) return '静默时段';
 
   const now = Date.now();
   const idleDue = item.lastActivity > 0 ? item.lastActivity + s.idleMin * 60_000 : 0;
@@ -255,7 +343,7 @@ function renderPulseBarsHtml(pulses) {
 
 // ---------- 渲染：顶部状态 & 页签 1（分站点实时保活总览） ----------
 function renderHeaderAndOverview(data) {
-  const { globalConfig, sites, siteSummaries, sniffer, dailyStats, notificationPermission, lastTickAt, nextAlarmAt } = data;
+  const { globalConfig, sites, siteSummaries, sniffer, dailyStats, notificationPermission, lastTickAt, nextAlarmAt, inQuietHours } = data;
   const sniffing = sniffer && sniffer.activeUntil > Date.now();
   const enabledSitesCount = sites.filter((s) => s.enabled).length;
 
@@ -267,12 +355,28 @@ function renderHeaderAndOverview(data) {
   } else if (sites.length === 0 || enabledSitesCount === 0) {
     pillText.textContent = '全部已暂停';
     pill.className = 'status-pill pill-off';
+  } else if (inQuietHours) {
+    pillText.textContent = `静默时段 (${globalConfig.workStart || '08:30'}-${globalConfig.workEnd || '20:30'})`;
+    pill.className = 'status-pill pill-quiet';
   } else if (enabledSitesCount === sites.length) {
     pillText.textContent = '全部守护中';
     pill.className = 'status-pill pill-on';
   } else {
     pillText.textContent = `守护中 (${enabledSitesCount}/${sites.length})`;
     pill.className = 'status-pill pill-on';
+  }
+
+  // 会话失效一键打开重登条
+  const expiredItems = siteSummaries.filter((x) => x.expired);
+  const expBanner = $('expiredBanner');
+  if (expBanner) {
+    if (expiredItems.length > 0) {
+      const names = expiredItems.map((x) => `「${x.site.name}」`).join('、');
+      $('expiredBannerText').innerHTML = `⚠️ 检测到 <strong>${expiredItems.length} 个站点</strong>会话已失效（${escapeHtml(names)}），重登录后将自动同步新 Token。`;
+      expBanner.classList.add('show');
+    } else {
+      expBanner.classList.remove('show');
+    }
   }
 
   $('btnEnableAll').disabled = sites.length === 0 || enabledSitesCount === sites.length;
@@ -340,7 +444,8 @@ function renderHeaderAndOverview(data) {
       const sTotal = (item.dailySuccess || 0) + (item.dailyFail || 0);
       const sRate = sTotal > 0 ? `${Math.round((item.dailySuccess / sTotal) * 100)}%` : '--';
       const sLatency = item.lastLatencyMs > 0 ? `${item.lastLatencyMs}ms` : '--';
-      const nextText = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt);
+      const nextText = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt, !!inQuietHours);
+      const envTagHtml = renderEnvTagHtml(s.envTag);
 
       const fullSubTitle = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
 
@@ -348,6 +453,7 @@ function renderHeaderAndOverview(data) {
         <div class="site-bento-head">
           <div class="site-bento-top">
             <span class="site-bento-name">${escapeHtml(s.name)}</span>
+            ${envTagHtml}
             <span class="halo-dot ${haloClass}"></span>
             ${tagHtml}
             ${fastTag}
@@ -426,11 +532,11 @@ function tickOverviewCountdowns() {
   if (!currentData || document.hidden) return;
   const panel = $('panel-overview');
   if (!panel || !panel.classList.contains('active')) return;
-  const { siteSummaries, globalConfig, lastTickAt, nextAlarmAt } = currentData;
+  const { siteSummaries, globalConfig, lastTickAt, nextAlarmAt, inQuietHours } = currentData;
   for (const item of siteSummaries) {
     const el = panel.querySelector(`[data-countdown-site="${CSS.escape(item.site.id)}"]`);
     if (el) {
-      el.textContent = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt);
+      el.textContent = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt, !!inQuietHours);
     }
     const agoEl = panel.querySelector(`[data-ago-site="${CSS.escape(item.site.id)}"]`);
     if (agoEl) {
@@ -459,6 +565,7 @@ function populateSiteForm(site, isNew = false) {
   $('tokenSyncBanner').classList.remove('show');
 
   $('sName').value = site.name || '';
+  $('sEnvTag').value = site.envTag || '';
   $('sDomain').value = site.siteUrl || site.domain || '';
   $('sEnabled').checked = site.enabled !== false;
   $('sPokeFrontend').checked = site.pokeFrontend !== false;
@@ -472,6 +579,7 @@ function populateSiteForm(site, isNew = false) {
   $('sPostBody').value = site.postBody ?? '{}';
   $('sCustomHeaders').value = site.customHeaders || '';
   $('sExpiredKeywords').value = site.expiredKeywords || '';
+  $('sSuccessKeywords').value = site.successKeywords || '';
   $('siteTestResult').style.display = 'none';
   $('sAdvancedBox').open = false;
 
@@ -521,6 +629,7 @@ function readSiteForm() {
   return {
     id: editingSiteId || `site_${Date.now()}`,
     name,
+    envTag: $('sEnvTag').value.trim().slice(0, 12),
     domain,
     siteUrl,
     enabled: $('sEnabled').checked,
@@ -534,7 +643,8 @@ function readSiteForm() {
     endpointPath,
     postBody: $('sPostBody').value,
     customHeaders,
-    expiredKeywords: $('sExpiredKeywords').value.trim()
+    expiredKeywords: $('sExpiredKeywords').value.trim(),
+    successKeywords: $('sSuccessKeywords').value.trim()
   };
 }
 
@@ -550,15 +660,24 @@ function renderSiteSidebar(sites, forceRepopulate = false) {
     if (found) populateSiteForm(found, false);
   }
 
-  $('siteNavList').innerHTML = sites.map((s) => {
+  $('siteNavList').innerHTML = sites.map((s, idx) => {
     const active = !isNewDraftSite && s.id === editingSiteId;
-    return `<button class="site-nav-item ${active ? 'active' : ''}" data-pick-site="${escapeHtml(s.id)}">
-      <div class="site-nav-name">
-        <span>${escapeHtml(s.name)}</span>
-        <span class="dot ${s.enabled ? 'dot-on' : 'dot-off'}"></span>
+    const isFirst = idx === 0;
+    const isLast = idx === sites.length - 1;
+    return `<div class="site-nav-item ${active ? 'active' : ''}" data-pick-site="${escapeHtml(s.id)}" role="button" tabindex="0">
+      <div class="site-nav-main">
+        <div class="site-nav-name">
+          <span class="dot ${s.enabled ? 'dot-on' : 'dot-off'}"></span>
+          <span>${escapeHtml(s.name)}</span>
+          ${renderEnvTagHtml(s.envTag)}
+        </div>
+        <div class="site-nav-dom">${escapeHtml(s.domain)}</div>
       </div>
-      <div class="site-nav-dom">${escapeHtml(s.domain)}</div>
-    </button>`;
+      <div class="site-reorder-btns">
+        <button type="button" class="reorder-btn" data-reorder-site="${escapeHtml(s.id)}" data-dir="up" ${isFirst ? 'disabled' : ''} title="上移排序">↑</button>
+        <button type="button" class="reorder-btn" data-reorder-site="${escapeHtml(s.id)}" data-dir="down" ${isLast ? 'disabled' : ''} title="下移排序">↓</button>
+      </div>
+    </div>`;
   }).join('');
 }
 
@@ -567,6 +686,7 @@ function startCreateNewSite(skipDirtyCheck = false) {
   populateSiteForm({
     id: `site_${Date.now()}`,
     name: '',
+    envTag: '',
     domain: '',
     siteUrl: '',
     enabled: true,
@@ -580,7 +700,8 @@ function startCreateNewSite(skipDirtyCheck = false) {
     endpointPath: '/',
     postBody: '{}',
     customHeaders: '',
-    expiredKeywords: ''
+    expiredKeywords: '',
+    successKeywords: ''
   }, true);
   if (currentData) renderSiteSidebar(currentData.sites, false);
   $('sName').focus();
@@ -669,10 +790,21 @@ function renderSniffer(data) {
 }
 
 // ---------- 渲染：页签 4（全局策略） ----------
+function updateWorkHoursUI() {
+  const on = $('gWorkHoursEnabled') && $('gWorkHoursEnabled').checked;
+  const ctrl = $('workHoursControls');
+  if (ctrl) ctrl.classList.toggle('disabled', !on);
+}
+
 function fillGlobalForm(g) {
   $('gProtectDiscard').checked = g.autoProtectDiscard !== false;
   $('gNotifySuccess').checked = g.notifyOnSuccess !== false;
   $('gNotifyExpired').checked = g.notifyOnExpired !== false;
+  $('gWorkHoursEnabled').checked = !!g.workHoursEnabled;
+  $('gWorkStart').value = g.workStart || '08:30';
+  $('gWorkEnd').value = g.workEnd || '20:30';
+  $('gWorkWeekdaysOnly').checked = !!g.workWeekdaysOnly;
+  updateWorkHoursUI();
   $('gTimeoutSec').value = g.timeoutSec ?? 15;
   $('gRetryMin').value = g.retryMin ?? 2;
   $('gMaxFailures').value = g.maxFailures ?? 3;
@@ -811,6 +943,13 @@ $('btnOverviewAddSite').addEventListener('click', () => {
   startCreateNewSite(true);
 });
 
+$('btnOpenExpiredAll').addEventListener('click', async () => {
+  const resp = await chrome.runtime.sendMessage({ type: 'OPEN_EXPIRED_SITES' });
+  if (resp && resp.ok) {
+    setToast(`已打开/定位 ${resp.total || 0} 个失效站点，请重登录恢复守护`, 'ok');
+  }
+});
+
 // 概览卡片右上角开关变化事件
 $('overviewGrid').addEventListener('change', async (e) => {
   const sw = e.target.closest('input[data-ov-switch]');
@@ -880,9 +1019,9 @@ document.addEventListener('click', async (e) => {
 
 // ---------- 网站与接口管理事件 ----------
 [
-  'sName', 'sDomain', 'sEnabled', 'sPokeFrontend', 'sAutoSyncToken',
+  'sName', 'sEnvTag', 'sDomain', 'sEnabled', 'sPokeFrontend', 'sAutoSyncToken',
   'sIdleMin', 'sIntervalMin', 'sNotifyMode', 'sMethod', 'sContentType',
-  'sEndpoint', 'sPostBody', 'sCustomHeaders', 'sExpiredKeywords'
+  'sEndpoint', 'sPostBody', 'sCustomHeaders', 'sExpiredKeywords', 'sSuccessKeywords'
 ].forEach((id) => {
   $(id).addEventListener('input', markSiteFormDirty);
   $(id).addEventListener('change', markSiteFormDirty);
@@ -913,8 +1052,19 @@ $('btnDismissSyncedSite').addEventListener('click', () => {
   $('tokenSyncBanner').classList.remove('show');
 });
 
-$('siteNavList').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-pick-site]');
+$('siteNavList').addEventListener('click', async (e) => {
+  const reorderBtn = e.target.closest('button[data-reorder-site]');
+  if (reorderBtn) {
+    e.stopPropagation();
+    await chrome.runtime.sendMessage({
+      type: 'REORDER_SITE',
+      siteId: reorderBtn.dataset.reorderSite,
+      direction: reorderBtn.dataset.dir
+    });
+    await loadAll(false);
+    return;
+  }
+  const btn = e.target.closest('[data-pick-site]');
   if (!btn || !currentData) return;
   if (btn.dataset.pickSite === editingSiteId && !isNewDraftSite) return;
   if (!confirmDiscardIfDirty()) return;
@@ -1091,12 +1241,14 @@ $('btnTestNotif').addEventListener('click', async () => {
 // 全局策略修改指示
 [
   'gProtectDiscard', 'gNotifySuccess', 'gNotifyExpired',
+  'gWorkHoursEnabled', 'gWorkStart', 'gWorkEnd', 'gWorkWeekdaysOnly',
   'gTimeoutSec', 'gRetryMin', 'gMaxFailures',
   'gLongRetryMin', 'gLogRetentionDays', 'gExpiredKeywords'
 ].forEach((id) => {
   const el = $(id);
   if (!el) return;
   const markGlobalDirty = () => {
+    if (id === 'gWorkHoursEnabled') updateWorkHoursUI();
     const hint = $('globalBarHint');
     if (hint) hint.innerHTML = '<span class="dirty-indicator">● 全局策略有未保存修改</span>';
   };
@@ -1109,6 +1261,10 @@ $('btnSaveGlobal').addEventListener('click', async () => {
     autoProtectDiscard: $('gProtectDiscard').checked,
     notifyOnSuccess: $('gNotifySuccess').checked,
     notifyOnExpired: $('gNotifyExpired').checked,
+    workHoursEnabled: $('gWorkHoursEnabled').checked,
+    workStart: $('gWorkStart').value || '08:30',
+    workEnd: $('gWorkEnd').value || '20:30',
+    workWeekdaysOnly: $('gWorkWeekdaysOnly').checked,
     timeoutSec: Math.max(3, Math.min(60, Number($('gTimeoutSec').value) || 15)),
     retryMin: Math.max(1, Math.min(30, Number($('gRetryMin').value) || 2)),
     maxFailures: Math.max(1, Math.min(20, Number($('gMaxFailures').value) || 3)),
@@ -1126,21 +1282,26 @@ $('btnSaveGlobal').addEventListener('click', async () => {
 
 $('btnExportAll').addEventListener('click', () => {
   if (!currentData) return;
+  const sanitize = $('chkSanitizeExport') ? $('chkSanitizeExport').checked : true;
+  const exportedSites = sanitize
+    ? currentData.sites.map((s) => sanitizeSiteForExport(s))
+    : currentData.sites;
   const bundle = {
-    version: '2.4.0',
+    version: '2.6.0',
     author: 'Juno',
+    sanitized: sanitize,
     exportedAt: new Date().toISOString(),
     globalConfig: currentData.globalConfig,
-    sites: currentData.sites
+    sites: exportedSites
   };
   const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `keepalive-multisite-config-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `keepalive-multisite-config${sanitize ? '-safe' : ''}-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  setToast('已导出多站点配置 JSON', 'ok');
+  setToast(sanitize ? '已导出脱敏配置 JSON（已清空个人 Token）' : '已导出完整配置 JSON', 'ok');
 });
 
 $('btnImportAll').addEventListener('click', () => {

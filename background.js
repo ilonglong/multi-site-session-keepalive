@@ -9,6 +9,10 @@ const DEFAULT_GLOBAL = {
   notifyOnSuccess: true,
   notifyOnExpired: true,
   logRetentionDays: 7,
+  workHoursEnabled: false,
+  workStart: '08:00',
+  workEnd: '21:00',
+  workWeekdaysOnly: false,
   retryMin: 2,
   maxFailures: 3,
   longRetryMin: 10,
@@ -20,6 +24,7 @@ const DEFAULT_SITES = [
   {
     id: 'site_kingdee_prod',
     name: '示例站点（金蝶云星空）',
+    envTag: '',
     enabled: true,
     domain: 'example.kdgalaxy.com',
     endpointPath: '/k3cloud/html5/index.aspx',
@@ -32,7 +37,8 @@ const DEFAULT_SITES = [
     pokeFrontend: true,
     autoSyncToken: true,
     notifyMode: 'inherit',
-    expiredKeywords: ''
+    expiredKeywords: '',
+    successKeywords: ''
   }
 ];
 
@@ -104,6 +110,7 @@ function normalizeSite(raw, fallbackIdx = 0) {
   return {
     id: String(raw.id || `site_${Date.now()}_${fallbackIdx}`),
     name: String(raw.name || domain || `网站 ${fallbackIdx + 1}`).trim(),
+    envTag: String(raw.envTag || '').trim().slice(0, 12),
     enabled: raw.enabled !== false,
     domain,
     siteUrl,
@@ -117,8 +124,31 @@ function normalizeSite(raw, fallbackIdx = 0) {
     pokeFrontend: raw.pokeFrontend !== false,
     autoSyncToken: raw.autoSyncToken !== false,
     notifyMode,
-    expiredKeywords: String(raw.expiredKeywords || '').trim()
+    expiredKeywords: String(raw.expiredKeywords || '').trim(),
+    successKeywords: String(raw.successKeywords || '').trim()
   };
+}
+
+function isWithinWorkHours(globalConfig, nowDate = new Date()) {
+  if (!globalConfig || !globalConfig.workHoursEnabled) return true;
+  if (globalConfig.workWeekdaysOnly) {
+    const day = nowDate.getDay();
+    if (day === 0 || day === 6) return false;
+  }
+  const parseHM = (str, fallbackMin) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(str || '').trim());
+    if (!m) return fallbackMin;
+    return Math.min(23, Number(m[1])) * 60 + Math.min(59, Number(m[2]));
+  };
+  const startMin = parseHM(globalConfig.workStart, 8 * 60);
+  const endMin = parseHM(globalConfig.workEnd, 21 * 60);
+  const curMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+  if (startMin === endMin) return true;
+  if (startMin < endMin) {
+    return curMin >= startMin && curMin < endMin;
+  }
+  // 跨夜窗口（如 22:00 - 06:00）
+  return curMin >= startMin || curMin < endMin;
 }
 
 function shouldNotifySuccess(site, globalConfig) {
@@ -300,7 +330,9 @@ async function loadData() {
     dailyStats,
     dailyStatsBySite,
     recentPulsesBySite: rawState.recentPulsesBySite || {},
-    lastTickAt: Number(rawState.lastTickAt) || 0
+    lastTickAt: Number(rawState.lastTickAt) || 0,
+    wakeCooldownUntil: Number(rawState.wakeCooldownUntil) || 0,
+    inQuietHoursLogged: !!rawState.inQuietHoursLogged
   };
 
   const rawSniffer = res.sniffer || {};
@@ -417,6 +449,82 @@ async function updateBadge(text, color) {
   } catch {
     // ignore
   }
+}
+
+function fmtShortAgo(ts) {
+  if (!ts) return '未续期';
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return `${sec}秒前`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}分前`;
+  return `${Math.floor(sec / 3600)}小时前`;
+}
+
+// 动态更新浏览器工具栏图标悬停摘要（setTitle）与精准角标
+async function refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig) {
+  const inQuiet = !isWithinWorkHours(globalConfig);
+  let enabledCount = 0;
+  let openProtectedCount = 0;
+  let expiredOpenCount = 0;
+  let errorOpenCount = 0;
+
+  const lines = ['多站点会话保活助手'];
+  if (sniffing) lines.push('状态：正在自动探测接口...');
+  else if (inQuiet) lines.push(`状态：非工作时段静默中 (${globalConfig.workStart}-${globalConfig.workEnd})`);
+
+  for (const s of sites || []) {
+    if (s.enabled) enabledCount += 1;
+    const entry = bySiteId ? bySiteId.get(s.id) : null;
+    const tabCount = entry ? entry.tabs.length : 0;
+    const isExp = !!state.expiredBySite[s.id];
+    const fails = state.failuresBySite[s.id] || 0;
+    const lastOk = state.lastSuccessBySite[s.id] || 0;
+
+    let st = '未打开';
+    if (!s.enabled) {
+      st = '已暂停';
+    } else if (tabCount > 0) {
+      if (isExp) {
+        expiredOpenCount += 1;
+        st = '⚠️ 会话失效';
+      } else if (fails > 0) {
+        errorOpenCount += 1;
+        st = `重试中(${fails})`;
+      } else {
+        openProtectedCount += 1;
+        st = `守护中 (${fmtShortAgo(lastOk)})`;
+      }
+    }
+    lines.push(`• ${s.name}：${st}`);
+  }
+
+  try {
+    await chrome.action.setTitle({ title: lines.join('\n') });
+  } catch {
+    // ignore
+  }
+
+  if (sniffing) {
+    await updateBadge('SCAN', '#2563eb');
+  } else if (expiredOpenCount > 0) {
+    await updateBadge(expiredOpenCount > 1 ? `!${expiredOpenCount}` : '!', '#dc2626');
+  } else if (errorOpenCount > 0) {
+    await updateBadge('ERR', '#d97706');
+  } else if (inQuiet) {
+    await updateBadge('ZZZ', '#64748b');
+  } else if (enabledCount === 0) {
+    await updateBadge('OFF', '#6b7280');
+  } else if (openProtectedCount > 0) {
+    await updateBadge(String(openProtectedCount), '#1F5C4B');
+  } else {
+    await updateBadge('', '#6b7280');
+  }
+}
+
+async function syncActionUI(sites, state, sniffer, globalConfig) {
+  const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+  const sniffing = !!(sniffer && sniffer.activeUntil > Date.now());
+  await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
+  return bySiteId;
 }
 
 // ---------- Token 自动解析与替换引擎 ----------
@@ -638,8 +746,8 @@ async function applyVerifiedTokenUpdates(siteId, origin, updatesByLowerKey, sour
 
     await saveSites(sites);
     await saveState(state);
-    const anyOn = sites.some((s) => s.enabled);
-    await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+    const { sniffer: curSniffer } = await loadData();
+    await syncActionUI(sites, state, curSniffer, globalConfig);
     return true;
   } catch {
     return false;
@@ -875,8 +983,8 @@ async function findTabsBySite(sites, autoProtectDiscard = true) {
   return bySiteId;
 }
 
-// ---------- 判定响应是否已失效 ----------
-function detectSessionExpired(res, bodyText, requestedUrl, expiredKeywordsStr) {
+// ---------- 判定响应是否已失效（黑名单 + 可选成功白名单防假 200） ----------
+function detectSessionExpired(res, bodyText, requestedUrl, expiredKeywordsStr, successKeywordsStr = '') {
   if (res.status === 401 || res.status === 403) {
     return `HTTP ${res.status} 未授权`;
   }
@@ -894,6 +1002,17 @@ function detectSessionExpired(res, bodyText, requestedUrl, expiredKeywordsStr) {
   for (const kw of keywords) {
     if (snippet.includes(kw)) {
       return `响应命中失效关键字「${kw}」`;
+    }
+  }
+  // 可选成功特征白名单：若配置了则必须至少命中其中一条，彻底防“假 200”
+  const successKws = String(successKeywordsStr || '')
+    .split(/[,，\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (res.ok && successKws.length > 0) {
+    const matchedSuccess = successKws.some((kw) => snippet.includes(kw));
+    if (!matchedSuccess) {
+      return `响应未命中成功白名单特征（疑似假 200 失效）`;
     }
   }
   return null;
@@ -928,18 +1047,29 @@ async function executeRequest(origin, siteCfg, timeoutSec, expiredKeywordsStr) {
     fetchOpts.body = siteCfg.postBody ?? '{}';
   }
 
+  const effectiveTimeoutSec = timeoutSec || 15;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), (timeoutSec || 15) * 1000);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeoutSec * 1000);
   fetchOpts.signal = controller.signal;
 
   const started = Date.now();
   try {
     const res = await fetch(targetUrl, fetchOpts);
-    const elapsed = Date.now() - started;
+    const rawElapsed = Date.now() - started;
     const text = await res.text();
     clearTimeout(timer);
 
-    const expiredReason = detectSessionExpired(res, text, targetUrl, expiredKeywordsStr);
+    // 防止 macOS 休眠导致 wall-clock 耗时异常飙升（如 5802226ms）污染指标
+    const skewedBySleep = rawElapsed > effectiveTimeoutSec * 1000 + 3000;
+    const elapsed = skewedBySleep ? 0 : rawElapsed;
+
+    const expiredReason = detectSessionExpired(
+      res,
+      text,
+      targetUrl,
+      expiredKeywordsStr,
+      siteCfg.successKeywords || ''
+    );
     return {
       targetUrl,
       method,
@@ -948,13 +1078,15 @@ async function executeRequest(origin, siteCfg, timeoutSec, expiredKeywordsStr) {
       redirected: res.redirected,
       finalUrl: res.url,
       elapsed,
+      rawElapsed,
+      skewedBySleep,
       expiredReason,
       preview: text.replace(/\s+/g, ' ').trim().slice(0, 320)
     };
   } catch (err) {
     clearTimeout(timer);
     if (err && err.name === 'AbortError') {
-      throw new Error(`请求超时 (>${timeoutSec || 15}s)`);
+      throw new Error(`请求超时 (>${effectiveTimeoutSec}s)`);
     }
     throw err;
   }
@@ -1062,12 +1194,13 @@ async function pingSite(site, tabs, originsSet, globalConfig, state, isManual) {
       lastSuccessOrigin = origin;
       const hiddenCount = tabs.filter((t) => !t.active).length;
       const modeTag = hiddenCount === tabs.length ? '全部在后台' : '含前台页签';
+      const latencyLabel = result.skewedBySleep ? '跨休眠(已忽略耗时)' : `${result.elapsed}ms`;
       appendSiteLog(
         state,
         siteId,
         'SUCCESS',
         origin,
-        `${isManual ? '[手动] ' : ''}保活成功 (${result.method} HTTP ${result.status}, ${result.elapsed}ms, ${tabs.length}页签/${modeTag})`
+        `${isManual ? '[手动] ' : ''}保活成功 (${result.method} HTTP ${result.status}, ${latencyLabel}, ${tabs.length}页签/${modeTag})`
       );
     } catch (err) {
       allOk = false;
@@ -1120,26 +1253,57 @@ async function runCycle(isManual = false, onlySiteId = null) {
     // 自动按保留天数清理过期日志
     pruneExpiredLogs(state, globalConfig.logRetentionDays);
 
+    const sniffing = sniffer.activeUntil > now;
+    const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+
     if (!isManual) {
+      // 检测系统休眠恢复：设置 15 秒网络稳定缓冲期，避免 Power Nap 瞬间假报错
       if (state.lastTickAt > 0) {
         const gapSec = Math.round((now - state.lastTickAt) / 1000);
         if (gapSec > 180) {
-          appendSystemLog(state, 'WARN', `检测到调度间隔异常 (${gapSec}秒)，可能刚从 macOS 系统休眠或浏览器重启恢复。`);
+          appendSystemLog(state, 'INFO', `检测到系统从休眠恢复（间隔 ${gapSec} 秒），等待网络稳定 15 秒后恢复保活。`);
+          state.wakeCooldownUntil = now + 15_000;
+          state.lastTickAt = now;
+          await saveState(state);
+          await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
+          return;
         }
       }
       state.lastTickAt = now;
+
+      if ((state.wakeCooldownUntil || 0) > now) {
+        await saveState(state);
+        return;
+      }
+
+      // 若本机网络离线，跳过本次定时检查，不累计失败与报错日志
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await saveState(state);
+        return;
+      }
+
+      // 工作时段静默检查（夜间自动静默，手动保活不受限）
+      if (!isWithinWorkHours(globalConfig)) {
+        if (!state.inQuietHoursLogged) {
+          appendSystemLog(state, 'INFO', `当前处于非工作静默时段（工作时段：${globalConfig.workStart}–${globalConfig.workEnd}），自动保活暂停。`);
+          state.inQuietHoursLogged = true;
+        }
+        await saveState(state);
+        await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
+        return;
+      } else if (state.inQuietHoursLogged) {
+        appendSystemLog(state, 'INFO', '已进入工作时段，恢复自动保活。');
+        state.inQuietHoursLogged = false;
+      }
     }
 
-    const sniffing = sniffer.activeUntil > now;
     const anySiteEnabled = sites.some((s) => s.enabled);
 
     if (!anySiteEnabled && !isManual) {
-      await updateBadge(sniffing ? 'SCAN' : 'OFF', sniffing ? '#2563eb' : '#6b7280');
       await saveState(state);
+      await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
       return;
     }
-
-    const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
 
     if (onlySiteId) {
       const targetSite = sites.find((s) => s.id === onlySiteId);
@@ -1152,37 +1316,25 @@ async function runCycle(isManual = false, onlySiteId = null) {
         await pingSite(entry.site, entry.tabs, entry.origins, globalConfig, state, true);
       }
       await saveState(state);
+      await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
       return;
     }
 
     if (bySiteId.size === 0) {
-      await updateBadge(sniffing ? 'SCAN' : (anySiteEnabled ? '' : 'OFF'), sniffing ? '#2563eb' : '#6b7280');
       if (isManual) {
         appendSystemLog(state, 'INFO', '当前未检测到任何已打开的配置网站标签页。');
       }
       await saveState(state);
+      await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
       return;
     }
 
-    let hasExpired = false;
-    let hasError = false;
     for (const entry of bySiteId.values()) {
-      const result = await pingSite(entry.site, entry.tabs, entry.origins, globalConfig, state, isManual);
-      if (result === 'EXPIRED') hasExpired = true;
-      if (result === 'ERROR') hasError = true;
-    }
-
-    if (sniffing) {
-      await updateBadge('SCAN', '#2563eb');
-    } else if (hasExpired) {
-      await updateBadge('!', '#dc2626');
-    } else if (hasError) {
-      await updateBadge('ERR', '#d97706');
-    } else {
-      await updateBadge(anySiteEnabled ? 'ON' : 'OFF', anySiteEnabled ? '#16a34a' : '#6b7280');
+      await pingSite(entry.site, entry.tabs, entry.origins, globalConfig, state, isManual);
     }
 
     await saveState(state);
+    await refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfig);
   } finally {
     runningLock = false;
   }
@@ -1448,8 +1600,7 @@ chrome.webRequest.onCompleted.addListener(
             );
             await saveSites(sites);
             await saveState(state);
-            const anyOn = sites.some((s) => s.enabled);
-            await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+            await syncActionUI(sites, state, sniffer, globalConfig);
           }
         }
         return;
@@ -1566,6 +1717,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await saveState(state);
       }
       const bySiteId = await findTabsBySite(sites, globalConfig.autoProtectDiscard);
+      const inQuietHours = !isWithinWorkHours(globalConfig);
+      await refreshActionIconUI(sites, state, bySiteId, sniffer.activeUntil > Date.now(), globalConfig);
       const notificationPermission = await getNotificationPermissionLevel();
       const alarmObj = await chrome.alarms.get(ALARM_NAME);
       const nextAlarmAt = alarmObj && alarmObj.scheduledTime ? alarmObj.scheduledTime : 0;
@@ -1600,6 +1753,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         dailyStats: state.dailyStats,
         lastTickAt: state.lastTickAt,
         nextAlarmAt,
+        inQuietHours,
         notificationPermission,
         sniffer
       });
@@ -1659,6 +1813,72 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'OPEN_EXPIRED_SITES') {
+      const expiredSites = sites.filter((s) => !!state.expiredBySite[s.id]);
+      if (expiredSites.length === 0) {
+        sendResponse({ ok: true, opened: 0, focused: 0 });
+        return;
+      }
+      const tabs = await chrome.tabs.query({});
+      let opened = 0;
+      let focused = 0;
+      let firstActivated = false;
+
+      for (const target of expiredSites) {
+        let matchedTab = null;
+        for (const tab of tabs) {
+          if (!tab.id || !tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+          let u;
+          try { u = new URL(tab.url); } catch { continue; }
+          if (matchSiteDomain(u, target.domain)) {
+            matchedTab = tab;
+            break;
+          }
+        }
+        if (matchedTab) {
+          if (!firstActivated) {
+            if (matchedTab.windowId !== undefined) {
+              await chrome.windows.update(matchedTab.windowId, { focused: true }).catch(() => {});
+            }
+            await chrome.tabs.update(matchedTab.id, { active: true }).catch(() => {});
+            firstActivated = true;
+          }
+          focused += 1;
+        } else {
+          const launchUrl = target.siteUrl || (target.domain && !target.domain.startsWith('*.') ? `https://${target.domain}` : '');
+          if (launchUrl) {
+            await chrome.tabs.create({ url: launchUrl, active: !firstActivated }).catch(() => {});
+            firstActivated = true;
+            opened += 1;
+          }
+        }
+      }
+      sendResponse({ ok: true, opened, focused, total: expiredSites.length });
+      return;
+    }
+
+    if (msg.type === 'REORDER_SITE') {
+      const idx = sites.findIndex((s) => s.id === msg.siteId);
+      if (idx < 0) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const dir = msg.direction;
+      let targetIdx = idx;
+      if (dir === 'up' && idx > 0) targetIdx = idx - 1;
+      else if (dir === 'down' && idx < sites.length - 1) targetIdx = idx + 1;
+      else if (dir === 'top' && idx > 0) targetIdx = 0;
+
+      if (targetIdx !== idx) {
+        const [moved] = sites.splice(idx, 1);
+        sites.splice(targetIdx, 0, moved);
+        await saveSites(sites);
+        await syncActionUI(sites, state, sniffer, globalConfig);
+      }
+      sendResponse({ ok: true, sites });
+      return;
+    }
+
     if (msg.type === 'SET_ALL_SITES_ENABLED') {
       const nextEnabled = !!msg.enabled;
       for (const s of sites) {
@@ -1667,7 +1887,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await saveSites(sites);
       appendSystemLog(state, 'INFO', nextEnabled ? `已全部开启保活（共 ${sites.length} 个网站）。` : `已全部暂停保活（共 ${sites.length} 个网站）。`);
       await saveState(state);
-      await updateBadge(nextEnabled && sites.length > 0 ? 'ON' : 'OFF', nextEnabled && sites.length > 0 ? '#16a34a' : '#6b7280');
+      await syncActionUI(sites, state, sniffer, globalConfig);
       sendResponse({ ok: true, enabled: nextEnabled });
       return;
     }
@@ -1679,8 +1899,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await saveSites(sites);
         appendSiteLog(state, target.id, 'INFO', target.domain, target.enabled ? '已启用该站点自动保活。' : '已暂停该站点自动保活。');
         await saveState(state);
-        const anyOn = sites.some((s) => s.enabled);
-        await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+        await syncActionUI(sites, state, sniffer, globalConfig);
         sendResponse({ ok: true, enabled: target.enabled });
         return;
       }
@@ -1701,6 +1920,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await injectContentScriptToMatchingTabs(normalized);
       appendSiteLog(state, normalized.id, 'INFO', normalized.domain, `配置已保存：${normalized.method} ${normalized.endpointPath}（闲置 ${normalized.idleMin} 分钟 / 间隔 ${normalized.intervalMin} 分钟）。`);
       await saveState(state);
+      await syncActionUI(sites, state, sniffer, globalConfig);
       sendResponse({ ok: true, site: normalized, sites });
       return;
     }
@@ -1727,6 +1947,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await saveState(state);
       await saveSniffer(sniffer);
       await syncDynamicContentScripts(nextSites);
+      await syncActionUI(nextSites, state, sniffer, globalConfig);
       sendResponse({ ok: true, sites: nextSites });
       return;
     }
@@ -1745,8 +1966,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         `全局策略已保存（日志保留 ${next.logRetentionDays} 天${removed > 0 ? `，已清理 ${removed} 条过期日志` : ''}）。`
       );
       await saveState(state);
-      const anyOn = sites.some((s) => s.enabled);
-      await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+      await syncActionUI(sites, state, sniffer, next);
       sendResponse({ ok: true, globalConfig: next, removedLogs: removed });
       return;
     }
@@ -1811,8 +2031,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'STOP_SNIFFER') {
       sniffer.activeUntil = 0;
       await saveSniffer(sniffer);
-      const anyOn = sites.some((s) => s.enabled);
-      await updateBadge(anyOn ? 'ON' : 'OFF', anyOn ? '#16a34a' : '#6b7280');
+      await syncActionUI(sites, state, sniffer, globalConfig);
       sendResponse({ ok: true, sniffer });
       return;
     }
