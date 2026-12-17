@@ -1344,6 +1344,29 @@
     .expired-banner.show { display: flex; }
     .expired-banner strong { font-weight: 600; }
 
+    .perm-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 16px;
+      margin-bottom: 14px;
+      border-radius: 14px;
+      background: var(--terracotta-soft);
+      border: 1px solid var(--terracotta-border);
+      color: var(--terracotta);
+      font-size: 13px;
+    }
+    .perm-banner.show { display: flex; }
+    .perm-banner strong { font-weight: 600; }
+    .soft-tag-btn {
+      cursor: pointer;
+      border: 1px solid var(--terracotta-border);
+      transition: background 0.15s ease;
+    }
+    .soft-tag-btn:hover { background: #FBE5D8; }
+
     .pill-quiet {
       background: var(--bg-subtle);
       color: var(--ink-secondary);
@@ -1814,6 +1837,12 @@
         <button id="btnOverviewAddSite" class="sm top-btn-enable">+ 新增保活网站</button>
       </div>
 
+      <!-- 域名未授权一键授权条（升级或导入配置后自动出现） -->
+      <div id="permBanner" class="perm-banner">
+        <span id="permBannerText">检测到有站点尚未授予浏览器访问权限，点击右侧一键授权后即可开始保活。</span>
+        <button id="btnGrantMissingPerms" class="sm top-btn-pause">一键全部授权</button>
+      </div>
+
       <!-- 会话失效一键恢复条（仅在有站点失效时自动出现） -->
       <div id="expiredBanner" class="expired-banner">
         <span id="expiredBannerText">检测到有站点会话已失效，重新登录后将自动抓取新 Token 并恢复守护。</span>
@@ -1855,7 +1884,7 @@
               <button id="btnDeleteSite" class="sm danger">删除此网站</button>
             </div>
           </h2>
-          <p class="desc">新增自定义域名（非 *.kdgalaxy.com）时，点击「保存此网站设置」会自动弹出 Edge 权限授权框，点击允许即可接管保活与接口探测。</p>
+          <p class="desc">保存任意网站时会自动弹出浏览器域名授权框，点击「允许」即可接管该站点的后台保活与接口探测（扩展仅对已加入清单的域名申请权限）。</p>
 
           <div id="tokenSyncBanner" class="sync-banner">
             <span id="tokenSyncText">检测到后台已自动同步该站点的最新 Token 与请求体参数。</span>
@@ -1869,7 +1898,7 @@
             <div class="name-tag-grid">
               <div class="field">
                 <label for="sName">自定义显示名（弹窗与通知使用）</label>
-                <input id="sName" class="text-normal" type="text" placeholder="例如：金蝶正式 / 公司 OA" />
+                <input id="sName" class="text-normal" type="text" placeholder="例如：公司 ERP / OA 办公系统" />
               </div>
               <div class="field">
                 <label for="sEnvTag">环境标签（可选）</label>
@@ -1885,9 +1914,9 @@
             <div class="field">
               <div class="label-row">
                 <label for="sDomain">网站地址 / 域名（支持含路径完整网址）</label>
-                <span class="help-tip tip-right" tabindex="0" data-tip="支持填写带路径的完整网址（如 https://vip.kingdee.com/ai-assistant），扩展会自动提取域名用于保活匹配，并完整保留路径用于「打开网站」一键直达；也支持 *.domain.com 或 host:port。">?</span>
+                <span class="help-tip tip-right" tabindex="0" data-tip="支持填写带路径的完整网址（如 https://erp.example.com/home），扩展会自动提取域名用于保活匹配，并完整保留路径用于「打开网站」一键直达；也支持 *.domain.com 或 host:port。">?</span>
               </div>
-              <input id="sDomain" type="text" placeholder="例如：https://vip.kingdee.com/ai-assistant" />
+              <input id="sDomain" type="text" placeholder="例如：https://erp.example.com/home" />
             </div>
           </div>
 
@@ -1958,7 +1987,7 @@
             </div>
             <div class="field">
               <label for="sEndpoint">保活只读接口路径（相对路径，以 / 开头）</label>
-              <input id="sEndpoint" type="text" placeholder="/api/user/heartbeat 或 /k3cloud/..." />
+              <input id="sEndpoint" type="text" placeholder="/api/user/heartbeat 或 /api/session/ping" />
             </div>
           </div>
 

@@ -221,19 +221,45 @@ function parseSiteAddress(raw) {
   }
 }
 
-function isBuiltinKdDomain(domain) {
-  const d = normalizeDomain(domain).replace(/:\d+$/, '');
-  return d === '*.kdgalaxy.com' || d.endsWith('.kdgalaxy.com');
+function domainToOriginPatterns(domain) {
+  const hostOnly = normalizeDomain(domain).replace(/:\d+$/, '');
+  if (!hostOnly) return [];
+  return [`https://${hostOnly}/*`, `http://${hostOnly}/*`];
 }
 
 async function requestDomainPermission(domain) {
-  const hostOnly = normalizeDomain(domain).replace(/:\d+$/, '');
-  if (!hostOnly || isBuiltinKdDomain(hostOnly)) return true;
-  const origins = [`https://${hostOnly}/*`, `http://${hostOnly}/*`];
+  const origins = domainToOriginPatterns(domain);
+  if (origins.length === 0) return false;
   try {
     const already = await chrome.permissions.contains({ origins });
     if (already) return true;
-    return await chrome.permissions.request({ origins });
+    const granted = await chrome.permissions.request({ origins });
+    if (granted) {
+      await chrome.runtime.sendMessage({ type: 'PERMISSIONS_UPDATED' }).catch(() => {});
+    }
+    return granted;
+  } catch {
+    return false;
+  }
+}
+
+async function requestMultipleDomainsPermission(domains) {
+  const originSet = new Set();
+  for (const d of domains || []) {
+    for (const pat of domainToOriginPatterns(d)) {
+      originSet.add(pat);
+    }
+  }
+  const origins = Array.from(originSet);
+  if (origins.length === 0) return true;
+  try {
+    const already = await chrome.permissions.contains({ origins });
+    if (already) return true;
+    const granted = await chrome.permissions.request({ origins });
+    if (granted) {
+      await chrome.runtime.sendMessage({ type: 'PERMISSIONS_UPDATED' }).catch(() => {});
+    }
+    return granted;
   } catch {
     return false;
   }
@@ -595,6 +621,19 @@ function renderHeaderAndOverview(data) {
     pill.className = 'status-pill pill-on';
   }
 
+  // 域名未授权一键授权条
+  const ungrantedItems = siteSummaries.filter((x) => x.hasPermission === false);
+  const permBanner = $('permBanner');
+  if (permBanner) {
+    if (ungrantedItems.length > 0) {
+      const names = ungrantedItems.map((x) => `「${x.site.name}」`).join('、');
+      $('permBannerText').innerHTML = `🔐 检测到 <strong>${ungrantedItems.length} 个站点</strong>尚未授予浏览器访问权限（${escapeHtml(names)}），点击右侧按钮一键授权后即可正常保活。`;
+      permBanner.classList.add('show');
+    } else {
+      permBanner.classList.remove('show');
+    }
+  }
+
   // 会话失效一键打开重登条
   const expiredItems = siteSummaries.filter((x) => x.expired);
   const expBanner = $('expiredBanner');
@@ -684,6 +723,9 @@ function renderHeaderAndOverview(data) {
       const fastTag = s.intervalMin <= 2
         ? '<span class="soft-tag soft-tag-terra" title="保活间隔 ≤2 分钟，验证完建议改回 10~15 分钟">测试高频</span>'
         : '';
+      const permTag = item.hasPermission === false
+        ? `<button class="soft-tag soft-tag-terra soft-tag-btn" data-ov-grant="${escapeHtml(s.id)}" title="点击授予浏览器访问该域名的权限">待授权 · 点击允许</button>`
+        : '';
 
       const sTotal = (item.dailySuccess || 0) + (item.dailyFail || 0);
       const sRate = sTotal > 0 ? `${Math.round((item.dailySuccess / sTotal) * 100)}%` : '--';
@@ -701,6 +743,7 @@ function renderHeaderAndOverview(data) {
             ${envTagHtml}
             <span class="halo-dot ${haloClass}"></span>
             ${tagHtml}
+            ${permTag}
             ${fastTag}
           </div>
 
@@ -858,8 +901,8 @@ function readSiteForm() {
   const endpointPath = $('sEndpoint').value.trim();
   const customHeaders = $('sCustomHeaders').value.trim();
 
-  if (!name) throw new Error('请填写网站自定义显示名（如：金蝶正式、公司 OA）');
-  if (!domain) throw new Error('请填写网站地址或域名（如：https://vip.kingdee.com/ai-assistant）');
+  if (!name) throw new Error('请填写网站自定义显示名（如：公司 ERP、OA 系统）');
+  if (!domain) throw new Error('请填写网站地址或域名（如：https://erp.example.com/home）');
   if (!endpointPath) throw new Error('请填写保活接口路径（如：/api/heartbeat）');
   if (customHeaders) {
     try {
@@ -1353,7 +1396,35 @@ $('overviewGrid').addEventListener('change', async (e) => {
   }
 });
 
+$('btnGrantMissingPerms').addEventListener('click', async () => {
+  if (!currentData) return;
+  const missing = currentData.siteSummaries
+    .filter((x) => x.hasPermission === false)
+    .map((x) => x.site.domain);
+  if (missing.length === 0) return;
+  const granted = await requestMultipleDomainsPermission(missing);
+  await loadAll(false);
+  if (granted) {
+    setToast(`已成功授权 ${missing.length} 个网站域名，后台保活已就绪`, 'ok');
+  } else {
+    setToast('域名授权未完成，请重新点击「一键全部授权」并在浏览器弹窗中点击允许', 'warn');
+  }
+});
+
 $('overviewGrid').addEventListener('click', async (e) => {
+  const grantBtn = e.target.closest('button[data-ov-grant]');
+  if (grantBtn && currentData) {
+    const target = currentData.sites.find((s) => s.id === grantBtn.dataset.ovGrant);
+    if (target) {
+      const granted = await requestDomainPermission(target.domain);
+      await loadAll(false);
+      setToast(
+        granted ? `已授权「${target.name}」(${target.domain})` : `未完成「${target.name}」授权，请重试并点击允许`,
+        granted ? 'ok' : 'warn'
+      );
+    }
+    return;
+  }
   const openBtn = e.target.closest('button[data-ov-open]');
   if (openBtn) {
     const id = openBtn.dataset.ovOpen;
@@ -1744,7 +1815,7 @@ $('btnExportAll').addEventListener('click', () => {
       })
     : currentData.sites;
   const bundle = {
-    version: '2.7.0',
+    version: '2.8.0',
     author: 'Juno',
     sanitized: sanitize,
     exportedAt: new Date().toISOString(),
@@ -1792,7 +1863,15 @@ $('fileImportAll').addEventListener('change', async (e) => {
     isNewDraftSite = false;
     siteFormDirty = false;
     await loadAll(true);
-    setToast(`成功导入 ${parsed.sites.length} 个保活网站配置`, 'ok');
+    const missingCount = (currentData && currentData.siteSummaries)
+      ? currentData.siteSummaries.filter((x) => x.hasPermission === false).length
+      : 0;
+    if (missingCount > 0) {
+      switchTab('overview', true);
+      setToast(`成功导入 ${parsed.sites.length} 个站点，请点击「一键全部授权」完成域名授权`, 'warn');
+    } else {
+      setToast(`成功导入 ${parsed.sites.length} 个保活网站配置`, 'ok');
+    }
   } catch (err) {
     setToast(`导入失败：${err.message}`, 'err');
   }

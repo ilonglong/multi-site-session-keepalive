@@ -20,27 +20,7 @@ const DEFAULT_GLOBAL = {
   expiredKeywords: '会话已超时,会话超时,登录已失效,请重新登录,账号已在其他地方登录,KdSessionExpired,SessionTimeout,NotLogin'
 };
 
-const DEFAULT_SITES = [
-  {
-    id: 'site_kingdee_prod',
-    name: '示例站点（金蝶云星空）',
-    envTag: '',
-    enabled: true,
-    domain: 'example.kdgalaxy.com',
-    endpointPath: '/k3cloud/html5/index.aspx',
-    method: 'GET',
-    contentType: 'application/json; charset=UTF-8',
-    postBody: '{}',
-    customHeaders: '',
-    idleMin: 8,
-    intervalMin: 10,
-    pokeFrontend: true,
-    autoSyncToken: true,
-    notifyMode: 'inherit',
-    expiredKeywords: '',
-    successKeywords: ''
-  }
-];
+const DEFAULT_SITES = [];
 
 const STATIC_EXT_RE = /\.(js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|map|mp3|mp4|pdf|zip)(\?|$)/i;
 const RISKY_RE = /(save|submit|audit|unaudit|unsubmit|delete|remove|update|insert|cancel|logout|logoff|signout|exit|commit|approve|reject|push|draft|write|create|modify|forbid|enable|disable|batch|execute|import|export)/i;
@@ -75,7 +55,7 @@ function parseSiteAddress(raw) {
   const input = String(raw || '').trim();
   if (!input) return { domain: '', siteUrl: '' };
 
-  // 通配符域名（如 *.kdgalaxy.com）仅用于匹配，不构造固定打开地址
+  // 通配符域名（如 *.example.com）仅用于匹配，不构造固定打开地址
   const stripped = input.replace(/^https?:\/\//i, '');
   if (stripped.startsWith('*.')) {
     return {
@@ -208,15 +188,20 @@ function findMatchingSite(urlObj, sites) {
   return wildcardMatch;
 }
 
-function isBuiltinKdDomain(domain) {
-  const d = normalizeDomain(domain).replace(/:\d+$/, '');
-  return d === '*.kdgalaxy.com' || d.endsWith('.kdgalaxy.com');
-}
-
 function domainToOriginPatterns(domain) {
   const hostOnly = normalizeDomain(domain).replace(/:\d+$/, '');
   if (!hostOnly) return [];
   return [`https://${hostOnly}/*`, `http://${hostOnly}/*`];
+}
+
+async function hasSiteHostPermission(site) {
+  const patterns = domainToOriginPatterns(site && site.domain);
+  if (patterns.length === 0) return false;
+  for (const pat of patterns) {
+    const ok = await chrome.permissions.contains({ origins: [pat] }).catch(() => false);
+    if (ok) return true;
+  }
+  return false;
 }
 
 // ---------- 日志按天过期自动清理 ----------
@@ -269,13 +254,13 @@ async function loadData() {
       timeoutSec: Number(old.timeoutSec) || 15,
       expiredKeywords: old.expiredKeywords || DEFAULT_GLOBAL.expiredKeywords
     };
-    const oldDomains = Array.isArray(old.domains) && old.domains.length > 0 ? old.domains : ['example.kdgalaxy.com'];
+    const oldDomains = Array.isArray(old.domains) ? old.domains : [];
     sites = oldDomains.map((d, i) => normalizeSite({
-      id: i === 0 ? 'site_kingdee_prod' : `site_migrated_${i}`,
-      name: d === '*.kdgalaxy.com' ? '金蝶其他环境' : d,
+      id: `site_migrated_${i}`,
+      name: d,
       enabled: true,
       domain: d,
-      endpointPath: old.endpointPath || '/k3cloud/html5/index.aspx',
+      endpointPath: old.endpointPath || '/',
       method: old.method || 'GET',
       contentType: old.contentType || 'application/json; charset=UTF-8',
       postBody: old.postBody ?? '{}',
@@ -933,7 +918,7 @@ async function syncDynamicContentScripts(sites) {
     await chrome.scripting.unregisterContentScripts({ ids: [DYNAMIC_CS_ID] }).catch(() => {});
     const patternSet = new Set();
     for (const site of sites || []) {
-      if (!site.domain || isBuiltinKdDomain(site.domain)) continue;
+      if (!site.domain) continue;
       for (const pat of domainToOriginPatterns(site.domain)) {
         const granted = await chrome.permissions.contains({ origins: [pat] }).catch(() => false);
         if (granted) patternSet.add(pat);
@@ -1743,12 +1728,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const notificationPermission = await getNotificationPermissionLevel();
       const alarmObj = await chrome.alarms.get(ALARM_NAME);
       const nextAlarmAt = alarmObj && alarmObj.scheduledTime ? alarmObj.scheduledTime : 0;
-      const siteSummaries = sites.map((site) => {
+      const siteSummaries = await Promise.all(sites.map(async (site) => {
         const entry = bySiteId.get(site.id);
         const tabs = entry ? entry.tabs : [];
         const ds = state.dailyStatsBySite[site.id] || { success: 0, fail: 0, lastLatencyMs: 0 };
+        const hasPermission = await hasSiteHostPermission(site);
         return {
           site,
+          hasPermission,
           tabCount: tabs.length,
           protectedCount: tabs.filter((t) => t.autoDiscardable === false).length,
           origins: entry ? Array.from(entry.origins) : [],
@@ -1765,7 +1752,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           recentPulses: state.recentPulsesBySite[site.id] || [],
           favIconUrl: (entry && entry.favIconUrl) || (state.favIconBySite && state.favIconBySite[site.id]) || ''
         };
-      });
+      }));
       sendResponse({
         globalConfig,
         sites,
@@ -1779,6 +1766,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         notificationPermission,
         sniffer
       });
+      return;
+    }
+
+    if (msg.type === 'PERMISSIONS_UPDATED') {
+      await syncDynamicContentScripts(sites);
+      for (const site of sites) {
+        if (await hasSiteHostPermission(site)) {
+          await injectContentScriptToMatchingTabs(site);
+        }
+      }
+      sendResponse({ ok: true });
       return;
     }
 

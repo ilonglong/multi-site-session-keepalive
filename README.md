@@ -1,6 +1,6 @@
 # Multi-Site Session Keep-Alive（多站点会话保活助手）
 
-一款基于 Chromium Manifest V3 后台定时器的多站点会话只读保活浏览器扩展（适用于 Microsoft Edge / Google Chrome）。专为企业云 ERP（如金蝶云星空 SaaS）、OA、CRM 等容易因闲置超时自动退出的 Web 系统设计。
+一款基于 Chromium Manifest V3 后台定时器的通用多站点会话只读保活浏览器扩展（适用于 Microsoft Edge / Google Chrome）。适用于企业 ERP、OA、CRM、管理后台等任意容易因闲置超时自动退出的 Web 系统。
 
 ## 为什么选择本扩展？
 
@@ -8,6 +8,7 @@
 
 本扩展将调度层与网络请求彻底剥离出标签页进程：
 - **浏览器内核级定时调度**：基于 MV3 `Service Worker` + `chrome.alarms`，切标签页、最小化窗口甚至标签页休眠时依然准时执行。
+- **最小权限 · 按需动态授权**：`manifest.json` 不预置任何固定网站域名权限，仅在你把目标网站加入保活清单后，才通过浏览器弹窗按需申请该域名的访问权限。
 - **零干扰只读保活**：直接复用浏览器当前实时登录态 Cookie（含 `HttpOnly`）发送轻量只读 `fetch`，不刷新页面、不操作 DOM、不抢输入框焦点、不保存明文账号密码。
 - **自动防页签丢弃**：自动对已启用站点锁定 `autoDiscardable = false`，防止内存回收导致未保存表单丢失。
 
