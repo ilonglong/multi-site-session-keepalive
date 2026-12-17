@@ -61,12 +61,44 @@ function normalizeDomain(raw) {
   return String(raw || '')
     .trim()
     .replace(/^https?:\/\//i, '')
-    .replace(/\/.*$/, '')
+    .replace(/[/?#].*$/, '')
     .toLowerCase();
 }
 
+function parseSiteAddress(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return { domain: '', siteUrl: '' };
+
+  // 通配符域名（如 *.kdgalaxy.com）仅用于匹配，不构造固定打开地址
+  const stripped = input.replace(/^https?:\/\//i, '');
+  if (stripped.startsWith('*.')) {
+    return {
+      domain: stripped.replace(/[/?#].*$/, '').toLowerCase(),
+      siteUrl: ''
+    };
+  }
+
+  try {
+    const withProto = /^https?:\/\//i.test(input)
+      ? input
+      : (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(input) ? `http://${input}` : `https://${input}`);
+    const u = new URL(withProto);
+    const domain = u.host.toLowerCase();
+    // 保留完整路径、查询串和 hash；仅根路径 '/' 时省去末尾多余斜杠
+    const cleanUrl = (u.pathname === '/' && !u.search && !u.hash)
+      ? u.origin
+      : `${u.origin}${u.pathname}${u.search}${u.hash}`;
+    return { domain, siteUrl: cleanUrl };
+  } catch {
+    const domain = normalizeDomain(input);
+    return { domain, siteUrl: domain ? `https://${domain}` : '' };
+  }
+}
+
 function normalizeSite(raw, fallbackIdx = 0) {
-  const domain = normalizeDomain(raw.domain || '');
+  const parsed = parseSiteAddress(raw.siteUrl || raw.domain || '');
+  const domain = normalizeDomain(raw.domain || parsed.domain || '');
+  const siteUrl = parsed.siteUrl || (domain && !domain.startsWith('*.') ? `https://${domain}` : '');
   const validNotifyModes = new Set(['inherit', 'all', 'expired_only', 'silent']);
   const notifyMode = validNotifyModes.has(raw.notifyMode) ? raw.notifyMode : 'inherit';
   return {
@@ -74,6 +106,7 @@ function normalizeSite(raw, fallbackIdx = 0) {
     name: String(raw.name || domain || `网站 ${fallbackIdx + 1}`).trim(),
     enabled: raw.enabled !== false,
     domain,
+    siteUrl,
     endpointPath: String(raw.endpointPath || '/').trim() || '/',
     method: String(raw.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
     contentType: String(raw.contentType || 'application/json; charset=UTF-8').trim() || 'application/json; charset=UTF-8',
@@ -1591,6 +1624,38 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'MANUAL_PING') {
       await runCycle(true, msg.siteId || null);
       sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'OPEN_SITE') {
+      const target = sites.find((s) => s.id === msg.siteId);
+      if (!target) {
+        sendResponse({ ok: false, error: '未找到该站点配置' });
+        return;
+      }
+      // 如果已有打开的同站点页签，直接激活切换；否则按完整 siteUrl 打开新页签
+      const tabs = await chrome.tabs.query({});
+      for (const tab of tabs) {
+        if (!tab.id || !tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+        let u;
+        try { u = new URL(tab.url); } catch { continue; }
+        if (matchSiteDomain(u, target.domain)) {
+          if (tab.windowId !== undefined) {
+            await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+          }
+          await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+          sendResponse({ ok: true, action: 'focused', tabId: tab.id });
+          return;
+        }
+      }
+
+      const launchUrl = target.siteUrl || (target.domain && !target.domain.startsWith('*.') ? `https://${target.domain}` : '');
+      if (!launchUrl) {
+        sendResponse({ ok: false, error: '通配符域名无固定入口地址，请填写具体网址后再打开。' });
+        return;
+      }
+      const created = await chrome.tabs.create({ url: launchUrl, active: true });
+      sendResponse({ ok: true, action: 'created', tabId: created && created.id });
       return;
     }
 

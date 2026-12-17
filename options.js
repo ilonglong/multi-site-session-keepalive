@@ -46,7 +46,35 @@ function setToast(text, kind = 'ok') {
 }
 
 function normalizeDomain(raw) {
-  return String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  return String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '').toLowerCase();
+}
+
+function parseSiteAddress(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return { domain: '', siteUrl: '' };
+
+  const stripped = input.replace(/^https?:\/\//i, '');
+  if (stripped.startsWith('*.')) {
+    return {
+      domain: stripped.replace(/[/?#].*$/, '').toLowerCase(),
+      siteUrl: ''
+    };
+  }
+
+  try {
+    const withProto = /^https?:\/\//i.test(input)
+      ? input
+      : (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(input) ? `http://${input}` : `https://${input}`);
+    const u = new URL(withProto);
+    const domain = u.host.toLowerCase();
+    const cleanUrl = (u.pathname === '/' && !u.search && !u.hash)
+      ? u.origin
+      : `${u.origin}${u.pathname}${u.search}${u.hash}`;
+    return { domain, siteUrl: cleanUrl };
+  } catch {
+    const domain = normalizeDomain(input);
+    return { domain, siteUrl: domain ? `https://${domain}` : '' };
+  }
 }
 
 function isBuiltinKdDomain(domain) {
@@ -334,7 +362,7 @@ function renderHeaderAndOverview(data) {
         </div>
 
         <div class="site-bento-meta">
-          <div class="site-domain-line" title="${escapeHtml(s.domain)}">${escapeHtml(s.domain)}</div>
+          <div class="site-domain-line" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.siteUrl || s.domain)}</div>
           <div class="route-pill" title="${escapeHtml(s.method)} ${escapeHtml(s.endpointPath)}">${escapeHtml(s.method)} ${escapeHtml(s.endpointPath)}</div>
         </div>
 
@@ -367,6 +395,8 @@ function renderHeaderAndOverview(data) {
             闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m · 续期 ${fmtAgo(item.lastSuccess)}
           </div>
           <div class="action-capsule">
+            <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${!s.siteUrl && item.tabCount === 0 ? 'disabled title="通配符域名无固定入口地址"' : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(s.siteUrl || s.domain)}`}"`}>打开</button>
+            <span class="cap-sep">·</span>
             <button class="cap-btn" data-ov-ping="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}>手动保活</button>
             <span class="cap-sep">·</span>
             <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}">探测</button>
@@ -429,7 +459,7 @@ function populateSiteForm(site, isNew = false) {
   $('tokenSyncBanner').classList.remove('show');
 
   $('sName').value = site.name || '';
-  $('sDomain').value = site.domain || '';
+  $('sDomain').value = site.siteUrl || site.domain || '';
   $('sEnabled').checked = site.enabled !== false;
   $('sPokeFrontend').checked = site.pokeFrontend !== false;
   $('sAutoSyncToken').checked = site.autoSyncToken !== false;
@@ -468,12 +498,14 @@ function checkTokenSyncBanner(data) {
 
 function readSiteForm() {
   const name = $('sName').value.trim();
-  const domain = normalizeDomain($('sDomain').value);
+  const parsedAddr = parseSiteAddress($('sDomain').value);
+  const domain = parsedAddr.domain;
+  const siteUrl = parsedAddr.siteUrl;
   const endpointPath = $('sEndpoint').value.trim();
   const customHeaders = $('sCustomHeaders').value.trim();
 
   if (!name) throw new Error('请填写网站自定义显示名（如：金蝶正式、公司 OA）');
-  if (!domain) throw new Error('请填写网站域名（如：example.kdgalaxy.com）');
+  if (!domain) throw new Error('请填写网站地址或域名（如：https://vip.kingdee.com/ai-assistant）');
   if (!endpointPath) throw new Error('请填写保活接口路径（如：/api/heartbeat）');
   if (customHeaders) {
     try {
@@ -490,6 +522,7 @@ function readSiteForm() {
     id: editingSiteId || `site_${Date.now()}`,
     name,
     domain,
+    siteUrl,
     enabled: $('sEnabled').checked,
     pokeFrontend: $('sPokeFrontend').checked,
     autoSyncToken: $('sAutoSyncToken').checked,
@@ -535,6 +568,7 @@ function startCreateNewSite(skipDirtyCheck = false) {
     id: `site_${Date.now()}`,
     name: '',
     domain: '',
+    siteUrl: '',
     enabled: true,
     pokeFrontend: true,
     autoSyncToken: true,
@@ -790,6 +824,15 @@ $('overviewGrid').addEventListener('change', async (e) => {
 });
 
 $('overviewGrid').addEventListener('click', async (e) => {
+  const openBtn = e.target.closest('button[data-ov-open]');
+  if (openBtn) {
+    const id = openBtn.dataset.ovOpen;
+    const resp = await chrome.runtime.sendMessage({ type: 'OPEN_SITE', siteId: id });
+    if (resp && !resp.ok && resp.error) {
+      setToast(resp.error, 'err');
+    }
+    return;
+  }
   const pingBtn = e.target.closest('button[data-ov-ping]');
   if (pingBtn) {
     const id = pingBtn.dataset.ovPing;

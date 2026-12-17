@@ -570,7 +570,7 @@
     .cap-btn {
       border: none;
       background: transparent;
-      padding: 3px 7px;
+      padding: 3px 6px;
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 500;
@@ -1238,8 +1238,11 @@
               <input id="sName" class="text-normal" type="text" placeholder="例如：金蝶正式 / 公司 OA / CRM 后台" />
             </div>
             <div class="field">
-              <label for="sDomain">网站域名（支持 *.domain.com 或 host:port）</label>
-              <input id="sDomain" type="text" placeholder="例如：example.kdgalaxy.com" />
+              <div class="label-row">
+                <label for="sDomain">网站地址 / 域名（支持含路径完整网址）</label>
+                <span class="help-tip tip-right" tabindex="0" data-tip="支持填写带路径的完整网址（如 https://vip.kingdee.com/ai-assistant），扩展会自动提取域名用于保活匹配，并完整保留路径用于「打开网站」一键直达；也支持 *.domain.com 或 host:port。">?</span>
+              </div>
+              <input id="sDomain" type="text" placeholder="例如：https://vip.kingdee.com/ai-assistant" />
             </div>
           </div>
 

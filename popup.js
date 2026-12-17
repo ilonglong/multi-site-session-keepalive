@@ -30,6 +30,7 @@ function fmtAgo(ts) {
 
 let lastData = null;
 let selectedLogSiteId = null; // site.id 或 '__system__'
+let lastViewedSiteId = null;  // 记住切换系统日志前正在看的站点，点系统日志可优雅切回
 let currentLevelFilter = 'ALL';
 
 function getActiveLogs() {
@@ -46,22 +47,24 @@ function renderLogs() {
     .slice(0, 80);
 
   $('logsBox').innerHTML = logs.length === 0
-    ? '<div class="muted">该网站在当前筛选条件下暂无日志。</div>'
+    ? '<div class="muted">当前筛选条件下暂无日志。</div>'
     : logs.map((l) => {
         const hostPart = l.host ? `[${escapeHtml(l.host)}] ` : '';
         return `<div class="log-${escapeHtml(l.level)}">[${escapeHtml(fmtLogTime(l))}] ${hostPart}[${escapeHtml(l.level)}] ${escapeHtml(l.message)}</div>`;
       }).join('');
 }
 
-function renderSiteTabsAndList() {
+function renderSitesAndLogContext() {
   const { siteSummaries, systemLogs } = lastData;
 
-  // 若未选定日志站点，优先选第一个已打开标签页的站点，其次第一个站点，最后系统日志
   const validIds = new Set(siteSummaries.map((s) => s.site.id));
   validIds.add('__system__');
   if (!selectedLogSiteId || !validIds.has(selectedLogSiteId)) {
     const firstOpen = siteSummaries.find((s) => s.tabCount > 0);
     selectedLogSiteId = firstOpen ? firstOpen.site.id : (siteSummaries[0] ? siteSummaries[0].site.id : '__system__');
+  }
+  if (selectedLogSiteId !== '__system__') {
+    lastViewedSiteId = selectedLogSiteId;
   }
 
   if (siteSummaries.length === 0) {
@@ -86,16 +89,23 @@ function renderSiteTabsAndList() {
         }
       }
       const isSelected = selectedLogSiteId === s.id;
+      const canOpen = !!(s.siteUrl || item.tabCount > 0);
+      const openBtnClass = item.tabCount === 0 && canOpen ? 'xs soft-sage' : 'xs';
+      const openTitle = !canOpen
+        ? '通配符域名无固定入口地址'
+        : (item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${s.siteUrl || s.domain}`);
+
       return `<div class="site-row ${isSelected ? 'selected' : ''}" data-select-site="${escapeHtml(s.id)}">
         <div class="site-main">
           <div class="site-name-line">
             <span class="dot ${dotClass}"></span>
             <span class="site-name">${escapeHtml(s.name)}</span>
-            <span class="site-domain">${escapeHtml(s.domain)}</span>
+            <span class="site-domain" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.domain)}</span>
           </div>
           <div class="site-meta">${statusText} · 操作：${fmtAgo(item.lastActivity)} · 续期：${fmtAgo(item.lastSuccess)}</div>
         </div>
         <div class="site-row-btns">
+          <button class="${openBtnClass}" data-open-site="${escapeHtml(s.id)}" ${!canOpen ? 'disabled' : ''} title="${escapeHtml(openTitle)}">打开</button>
           <button class="xs" data-ping-site="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}>手动保活</button>
           <button class="xs" data-edit-site="${escapeHtml(s.id)}" title="直达该网站设置页">编辑</button>
         </div>
@@ -103,15 +113,24 @@ function renderSiteTabsAndList() {
     }).join('');
   }
 
-  const tabsHtml = siteSummaries.map((item) => {
-    const active = selectedLogSiteId === item.site.id;
-    return `<button class="log-site-tab ${active ? 'active' : ''}" data-log-tab="${escapeHtml(item.site.id)}">${escapeHtml(item.site.name)} (${item.logCount})</button>`;
-  }).join('');
-
-  const sysActive = selectedLogSiteId === '__system__';
+  // 更新简洁日志上下文栏
   const sysCount = (systemLogs || []).length;
-  $('logSiteTabs').innerHTML = tabsHtml +
-    `<button class="log-site-tab ${sysActive ? 'active' : ''}" data-log-tab="__system__">系统 (${sysCount})</button>`;
+  const isSys = selectedLogSiteId === '__system__';
+  $('btnSysLogs').textContent = `系统日志 (${sysCount})`;
+  $('btnSysLogs').classList.toggle('active', isSys);
+
+  if (isSys) {
+    $('logCtxDot').className = 'dot dot-idle';
+    $('logCtxName').textContent = '系统日志';
+    $('logCtxCount').textContent = `(${sysCount})`;
+  } else {
+    const activeItem = siteSummaries.find((x) => x.site.id === selectedLogSiteId);
+    $('logCtxDot').className = activeItem && activeItem.tabCount > 0 && activeItem.site.enabled
+      ? (activeItem.expired ? 'dot dot-err' : 'dot dot-ok')
+      : 'dot dot-idle';
+    $('logCtxName').textContent = activeItem ? activeItem.site.name : '未选择';
+    $('logCtxCount').textContent = `(${activeItem ? activeItem.logCount : 0})`;
+  }
 
   renderLogs();
 }
@@ -140,11 +159,18 @@ async function refreshUI() {
   $('btnEnableAll').disabled = !sites || sites.length === 0 || enabledCount === sites.length;
   $('btnDisableAll').disabled = !sites || sites.length === 0 || enabledCount === 0;
 
-  renderSiteTabsAndList();
+  renderSitesAndLogContext();
 }
 
-// 点击站点行切换日志，点击「保活」触发单站保活，点击「编辑」直达该站配置页
+// 站点行交互：打开 / 手动保活 / 编辑 / 点击整行切换对应日志
 $('sitesBox').addEventListener('click', async (e) => {
+  const openBtn = e.target.closest('button[data-open-site]');
+  if (openBtn) {
+    e.stopPropagation();
+    const siteId = openBtn.dataset.openSite;
+    await chrome.runtime.sendMessage({ type: 'OPEN_SITE', siteId });
+    return;
+  }
   const editBtn = e.target.closest('button[data-edit-site]');
   if (editBtn) {
     e.stopPropagation();
@@ -168,15 +194,18 @@ $('sitesBox').addEventListener('click', async (e) => {
   const row = e.target.closest('.site-row[data-select-site]');
   if (row) {
     selectedLogSiteId = row.dataset.selectSite;
-    renderSiteTabsAndList();
+    renderSitesAndLogContext();
   }
 });
 
-$('logSiteTabs').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-log-tab]');
-  if (!btn) return;
-  selectedLogSiteId = btn.dataset.logTab;
-  renderSiteTabsAndList();
+// 系统日志胶囊：点击切到系统日志，再点一次切回上次查看的网站日志
+$('btnSysLogs').addEventListener('click', () => {
+  if (selectedLogSiteId === '__system__' && lastViewedSiteId) {
+    selectedLogSiteId = lastViewedSiteId;
+  } else {
+    selectedLogSiteId = '__system__';
+  }
+  renderSitesAndLogContext();
 });
 
 $('btnManualAll').addEventListener('click', async () => {

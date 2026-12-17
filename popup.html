@@ -30,14 +30,21 @@
     }
 
     * { box-sizing: border-box; }
+    html {
+      overflow: hidden;
+    }
     body {
       font-family: var(--font-sans);
-      width: 560px;
+      width: 572px;
+      max-height: 576px;
       margin: 0;
-      padding: 14px 16px 10px;
+      padding: 11px 14px 8px;
       font-size: 12px;
       color: var(--ink);
       background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -46,7 +53,8 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 9px;
+      flex-shrink: 0;
     }
     .brand { display: flex; align-items: center; gap: 9px; }
     .brand-mark {
@@ -104,18 +112,21 @@
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 6px;
-      margin-bottom: 10px;
-      max-height: 148px;
+      padding: 5px;
+      margin-bottom: 9px;
+      /* 精确适配最多 5 个站点自适应高度（每行 42px × 5 + 间距 8px + 内边距/边框 12px = 230px），超过 5 个才出现滚动条 */
+      max-height: 234px;
       overflow-y: auto;
+      flex-shrink: 0;
     }
     .site-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      padding: 7px 9px;
-      border-radius: 9px;
+      padding: 4px 8px;
+      height: 42px;
+      border-radius: 8px;
       cursor: pointer;
       border: 1px solid transparent;
       transition: all 0.15s ease;
@@ -124,10 +135,18 @@
     .site-row.selected { background: var(--sage-soft); border-color: var(--sage-border); }
     .site-row + .site-row { margin-top: 2px; }
     .site-main { min-width: 0; flex: 1; }
-    .site-name-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .site-name { font-weight: 600; color: var(--ink); font-size: 12.5px; }
-    .site-domain { font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted); }
-    .site-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+    .site-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 17px; }
+    .site-name { font-weight: 600; color: var(--ink); font-size: 12.5px; white-space: nowrap; flex-shrink: 0; }
+    .site-domain {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .site-meta { font-size: 11px; color: var(--ink-muted); margin-top: 1px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .site-row-btns { display: flex; gap: 4px; flex-shrink: 0; }
     .dot {
       width: 7px;
@@ -141,26 +160,49 @@
     .dot-err { background: var(--brick); }
     .dot-idle { background: var(--ink-faint); }
 
-    /* 分站点日志切换栏 */
-    .log-site-tabs {
+    /* 简洁日志上下文栏（左侧显示当前选中站点，右侧仅保留系统日志入口） */
+    .log-context-bar {
       display: flex;
-      gap: 5px;
-      overflow-x: auto;
-      padding-bottom: 7px;
-      margin-bottom: 7px;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
       border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
-    .log-site-tab {
+    .log-ctx-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+    .log-ctx-name {
+      font-weight: 600;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
-      padding: 4px 11px;
+    }
+    .sys-log-pill {
+      white-space: nowrap;
+      padding: 3px 10px;
       border-radius: 999px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 500;
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--ink-secondary);
+      flex-shrink: 0;
     }
-    .log-site-tab.active {
+    .sys-log-pill:hover {
+      border-color: var(--sage-border);
+      color: var(--sage);
+      background: var(--sage-soft);
+    }
+    .sys-log-pill.active {
       background: var(--sage);
       color: #fff;
       border-color: var(--sage);
@@ -173,6 +215,7 @@
       align-items: center;
       gap: 6px;
       margin-bottom: 6px;
+      flex-shrink: 0;
     }
     .filter-group { display: flex; gap: 4px; }
     .fbtn {
@@ -188,18 +231,20 @@
     .log-tools button { padding: 3px 9px; font-size: 11px; }
 
     .logs {
-      height: 300px;
+      flex: 1 1 210px;
+      min-height: 168px;
+      max-height: 270px;
       overflow-y: auto;
       background: var(--terminal-bg);
       color: #E7E5E4;
-      padding: 10px 12px;
+      padding: 9px 11px;
       border-radius: 11px;
       font-family: var(--font-mono);
       font-size: 11.5px;
-      line-height: 1.6;
+      line-height: 1.55;
       word-break: break-word;
     }
-    .logs::-webkit-scrollbar, .site-card::-webkit-scrollbar { width: 7px; }
+    .logs::-webkit-scrollbar, .site-card::-webkit-scrollbar { width: 6px; }
     .logs::-webkit-scrollbar-thumb { background: #44403C; border-radius: 4px; }
     .site-card::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }
     .log-SUCCESS { color: #6EE7B7; }
@@ -209,11 +254,12 @@
     .muted { color: var(--ink-muted); font-size: 11px; }
 
     .popup-footer {
-      margin-top: 8px;
+      margin-top: 6px;
       text-align: center;
       font-size: 11px;
       color: var(--ink-faint);
       letter-spacing: 0.02em;
+      flex-shrink: 0;
     }
   </style>
 </head>
@@ -239,8 +285,16 @@
     <div class="muted" style="padding:6px;">正在加载站点状态...</div>
   </div>
 
-  <!-- 分站点独立日志切换栏 -->
-  <div id="logSiteTabs" class="log-site-tabs"></div>
+  <!-- 简洁日志上下文栏：上方点击站点切换日志，右侧仅留系统日志入口 -->
+  <div class="log-context-bar">
+    <div class="log-ctx-left">
+      <span id="logCtxDot" class="dot dot-ok"></span>
+      <span>当前日志：</span>
+      <span id="logCtxName" class="log-ctx-name">加载中</span>
+      <span id="logCtxCount" class="muted">(0)</span>
+    </div>
+    <button id="btnSysLogs" class="sys-log-pill">系统日志 (0)</button>
+  </div>
 
   <div class="log-header">
     <div class="filter-group" id="popupFilters">
