@@ -791,8 +791,6 @@ function renderHeaderAndOverview(data) {
           <div class="action-capsule">
             <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${!s.siteUrl && item.tabCount === 0 ? 'disabled title="通配符域名无固定入口地址"' : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(s.siteUrl || s.domain)}`}"`}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
             <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-ping="${escapeHtml(s.id)}" ${item.tabCount === 0 ? 'disabled title="请先打开该网站"' : ''}><svg class="ic ic-xs" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>手动保活</button>
-            <span class="cap-sep">·</span>
             <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>探测</button>
             <span class="cap-sep">·</span>
             <button class="cap-btn" data-ov-logs="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>日志</button>
@@ -1432,16 +1430,6 @@ $('overviewGrid').addEventListener('click', async (e) => {
     if (resp && !resp.ok && resp.error) {
       setToast(resp.error, 'err');
     }
-    return;
-  }
-  const pingBtn = e.target.closest('button[data-ov-ping]');
-  if (pingBtn) {
-    const id = pingBtn.dataset.ovPing;
-    pingBtn.disabled = true;
-    pingBtn.textContent = '执行中';
-    await chrome.runtime.sendMessage({ type: 'MANUAL_PING', siteId: id });
-    await loadAll(false);
-    setToast('单站点手动保活完成', 'ok');
     return;
   }
   const sniffBtn = e.target.closest('button[data-ov-sniff]');
