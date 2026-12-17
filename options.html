@@ -841,10 +841,10 @@
       white-space: nowrap;
     }
 
-    /* 单站点 4 格实时指标 */
+    /* 单站点 5 格实时指标 */
     .site-metrics {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.78fr) minmax(0, 1.35fr) minmax(0, 0.95fr) minmax(0, 1.07fr);
       gap: 8px;
       background: var(--bg-canvas);
       border: 1px solid var(--border);
@@ -852,11 +852,11 @@
       padding: 10px 12px;
     }
     .sm-item { min-width: 0; }
-    .sm-k { font-size: 11px; color: var(--ink-muted); }
+    .sm-k { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
     .sm-v {
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       color: var(--ink);
       margin-top: 2px;

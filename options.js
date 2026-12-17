@@ -770,6 +770,10 @@ function renderHeaderAndOverview(data) {
             <div class="sm-v">${sRate}</div>
           </div>
           <div class="sm-item">
+            <div class="sm-k">最近续期</div>
+            <div class="sm-v" data-ago-site="${escapeHtml(s.id)}" title="${item.lastSuccess ? `最近续期：${fmtAgo(item.lastSuccess)}` : '暂无续期记录'}">${escapeHtml(fmtAgo(item.lastSuccess))}</div>
+          </div>
+          <div class="sm-item">
             <div class="sm-k">最近耗时</div>
             <div class="sm-v">${sLatency}</div>
           </div>
@@ -785,8 +789,8 @@ function renderHeaderAndOverview(data) {
         </div>
 
         <div class="site-bento-foot">
-          <div class="site-bento-sub" data-ago-site="${escapeHtml(s.id)}" title="${escapeHtml(fullSubTitle)}">
-            闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m · 续期 ${fmtAgo(item.lastSuccess)}
+          <div class="site-bento-sub" data-sub-site="${escapeHtml(s.id)}" title="${escapeHtml(fullSubTitle)}">
+            闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m
           </div>
           <div class="action-capsule">
             <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${!s.siteUrl && item.tabCount === 0 ? 'disabled title="通配符域名无固定入口地址"' : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(s.siteUrl || s.domain)}`}"`}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
@@ -826,9 +830,14 @@ function tickOverviewCountdowns() {
     }
     const agoEl = panel.querySelector(`[data-ago-site="${CSS.escape(item.site.id)}"]`);
     if (agoEl) {
+      const agoText = fmtAgo(item.lastSuccess);
+      agoEl.textContent = agoText;
+      agoEl.title = item.lastSuccess ? `最近续期：${agoText}` : '暂无续期记录';
+    }
+    const subEl = panel.querySelector(`[data-sub-site="${CSS.escape(item.site.id)}"]`);
+    if (subEl) {
       const s = item.site;
-      agoEl.textContent = `闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m · 续期 ${fmtAgo(item.lastSuccess)}`;
-      agoEl.title = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
+      subEl.title = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 最近续期：${fmtAgo(item.lastSuccess)}`;
     }
   }
 }
