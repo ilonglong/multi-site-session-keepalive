@@ -1846,44 +1846,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'OPEN_EXPIRED_SITES') {
       const expiredSites = sites.filter((s) => s.enabled && !!state.expiredBySite[s.id]);
       if (expiredSites.length === 0) {
-        sendResponse({ ok: true, opened: 0, focused: 0 });
+        sendResponse({ ok: true, focused: 0, total: 0 });
         return;
       }
       const tabs = await chrome.tabs.query({});
-      let opened = 0;
-      let focused = 0;
-      let firstActivated = false;
+      const matchedEntries = [];
 
       for (const target of expiredSites) {
-        let matchedTab = null;
         for (const tab of tabs) {
           if (!tab.id || !tab.url || !/^https?:\/\//i.test(tab.url)) continue;
           let u;
           try { u = new URL(tab.url); } catch { continue; }
           if (matchSiteDomain(u, target.domain)) {
-            matchedTab = tab;
+            matchedEntries.push({ site: target, tab });
             break;
           }
         }
-        if (matchedTab) {
-          if (!firstActivated) {
-            if (matchedTab.windowId !== undefined) {
-              await chrome.windows.update(matchedTab.windowId, { focused: true }).catch(() => {});
-            }
-            await chrome.tabs.update(matchedTab.id, { active: true }).catch(() => {});
-            firstActivated = true;
-          }
-          focused += 1;
-        } else {
-          const launchUrl = target.siteUrl || (target.domain && !target.domain.startsWith('*.') ? `https://${target.domain}` : '');
-          if (launchUrl) {
-            await chrome.tabs.create({ url: launchUrl, active: !firstActivated }).catch(() => {});
-            firstActivated = true;
-            opened += 1;
-          }
-        }
       }
-      sendResponse({ ok: true, opened, focused, total: expiredSites.length });
+
+      if (matchedEntries.length === 0) {
+        sendResponse({ ok: true, focused: 0, total: 0 });
+        return;
+      }
+
+      // 仅切换到已打开的对应标签页检查登录态（绝不新开重复页面）；
+      // 若当前正停留在某个失效标签页且还有其他失效站点，自动切换到下一个
+      const activeIdx = matchedEntries.findIndex((e) => e.tab.active);
+      const pick = (activeIdx >= 0 && matchedEntries.length > 1)
+        ? matchedEntries[(activeIdx + 1) % matchedEntries.length]
+        : matchedEntries[0];
+
+      if (pick.tab.windowId !== undefined) {
+        await chrome.windows.update(pick.tab.windowId, { focused: true }).catch(() => {});
+      }
+      await chrome.tabs.update(pick.tab.id, { active: true }).catch(() => {});
+      sendResponse({ ok: true, focused: 1, total: matchedEntries.length, siteName: pick.site.name });
       return;
     }
 

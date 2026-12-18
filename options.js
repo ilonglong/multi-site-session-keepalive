@@ -640,13 +640,13 @@ function renderHeaderAndOverview(data) {
     }
   }
 
-  // 会话失效一键打开重登条（仅统计已开启保活的站点）
-  const expiredItems = siteSummaries.filter((x) => x.site && x.site.enabled && x.expired);
+  // 会话失效提醒条（仅统计已开启保活且当前已打开网页的站点）
+  const expiredItems = siteSummaries.filter((x) => x.site && x.site.enabled && x.tabCount > 0 && x.expired);
   const expBanner = $('expiredBanner');
   if (expBanner) {
     if (expiredItems.length > 0) {
       const names = expiredItems.map((x) => `「${x.site.name}」`).join('、');
-      $('expiredBannerText').innerHTML = `⚠️ 检测到 <strong>${expiredItems.length} 个站点</strong>会话已失效（${escapeHtml(names)}），重登录后将自动同步新 Token。`;
+      $('expiredBannerText').innerHTML = `⚠️ 检测到 <strong>${expiredItems.length} 个已打开站点</strong>会话失效（${escapeHtml(names)}），请切换到对应标签页检查登录状态，重登录后将自动同步新 Token。`;
       expBanner.classList.add('show');
     } else {
       expBanner.classList.remove('show');
@@ -702,16 +702,14 @@ function renderHeaderAndOverview(data) {
         tagHtml = item.tabCount > 0
           ? `<span class="soft-tag soft-tag-stone">已暂停 · ${item.tabCount} 页签</span>`
           : '<span class="soft-tag soft-tag-stone">已暂停</span>';
-      } else if (item.expired) {
-        haloClass = 'halo-brick';
-        cardStateClass = 'state-expired';
-        tagHtml = item.tabCount > 0
-          ? '<span class="soft-tag soft-tag-brick">会话失效</span>'
-          : '<span class="soft-tag soft-tag-brick">会话失效 · 未打开</span>';
       } else if (item.tabCount === 0) {
         haloClass = 'halo-muted';
         cardStateClass = 'state-unopened';
         tagHtml = '<span class="soft-tag soft-tag-stone">未打开</span>';
+      } else if (item.expired) {
+        haloClass = 'halo-brick';
+        cardStateClass = 'state-expired';
+        tagHtml = '<span class="soft-tag soft-tag-brick">会话失效</span>';
       } else if (item.failures > 0) {
         haloClass = 'halo-terra';
         cardStateClass = 'state-warning';
@@ -1540,8 +1538,12 @@ $('btnOverviewAddSite').addEventListener('click', () => {
 
 $('btnOpenExpiredAll').addEventListener('click', async () => {
   const resp = await chrome.runtime.sendMessage({ type: 'OPEN_EXPIRED_SITES' });
-  if (resp && resp.ok) {
-    setToast(`已打开/定位 ${resp.total || 0} 个失效站点，请重登录恢复守护`, 'ok');
+  if (resp && resp.ok && resp.focused > 0) {
+    const label = resp.siteName ? `「${resp.siteName}」` : '失效站点';
+    setToast(`已切换到${label}标签页，请检查登录状态`, 'ok');
+  } else {
+    setToast('当前没有已打开的失效站点标签页', 'warn');
+    await loadAll(false);
   }
 });
 

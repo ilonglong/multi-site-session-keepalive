@@ -222,11 +222,14 @@ function renderSitesAndLogContext() {
       if (!s.enabled) {
         rowStateClass = 'row-paused';
         statusText = item.tabCount > 0 ? `已暂停(${item.tabCount}页签)` : '已暂停';
+      } else if (item.tabCount === 0) {
+        rowStateClass = 'row-unopened';
+        statusText = '未打开';
       } else if (item.expired) {
         dotClass = 'dot-err';
         rowStateClass = 'row-expired';
-        statusText = item.tabCount > 0 ? '会话失效' : '会话失效(未打开)';
-      } else if (item.tabCount > 0) {
+        statusText = '会话失效';
+      } else {
         if (item.failures > 0) {
           dotClass = 'dot-warn';
           rowStateClass = 'row-warning';
@@ -321,8 +324,8 @@ async function refreshUI() {
   $('btnEnableAll').disabled = !sites || sites.length === 0 || enabledCount === sites.length;
   $('btnDisableAll').disabled = !sites || sites.length === 0 || enabledCount === 0;
 
-  // 会话失效一键打开重登条（仅统计已开启保活的站点）
-  const expiredItems = (siteSummaries || []).filter((x) => x.site && x.site.enabled && x.expired);
+  // 会话失效提醒条（仅统计已开启保活且当前已打开网页的站点）
+  const expiredItems = (siteSummaries || []).filter((x) => x.site && x.site.enabled && x.tabCount > 0 && x.expired);
   const expBar = $('popupExpiredBanner');
   if (expBar) {
     if (expiredItems.length > 0) {
