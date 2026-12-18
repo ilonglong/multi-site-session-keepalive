@@ -453,7 +453,7 @@ async function refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfi
   let expiredOpenCount = 0;
   let errorOpenCount = 0;
 
-  const lines = ['多站点会话保活助手'];
+  const lines = ['常在线'];
   if (sniffing) lines.push('状态：正在自动探测接口...');
   else if (inQuiet) {
     const ws = globalConfig.workStart || '08:30';
@@ -1648,7 +1648,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   const { globalConfig, sites, state } = await loadData();
   pruneExpiredLogs(state, globalConfig.logRetentionDays);
   await syncDynamicContentScripts(sites);
-  appendSystemLog(state, 'INFO', `多站点会话保活助手已就绪（已配置 ${sites.length} 个网站，日志保留 ${globalConfig.logRetentionDays} 天）。`);
+  appendSystemLog(state, 'INFO', `常在线已就绪（已配置 ${sites.length} 个网站，日志保留 ${globalConfig.logRetentionDays} 天）。`);
   await saveState(state);
   await runCycle(false);
 });

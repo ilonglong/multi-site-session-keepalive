@@ -1,4 +1,4 @@
-# Multi-Site Session Keep-Alive（多站点会话保活助手）
+# 常在线 · StayOn（多站点会话保活扩展）
 
 一款基于 Chromium Manifest V3 后台定时器的通用多站点会话只读保活浏览器扩展（适用于 Microsoft Edge / Google Chrome）。适用于企业 ERP、OA、CRM、管理后台等任意容易因闲置超时自动退出的 Web 系统。
 

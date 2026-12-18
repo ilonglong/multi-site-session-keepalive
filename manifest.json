@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "多站点会话保活助手",
+  "name": "常在线",
   "version": "2.8.0",
   "author": "Juno",
   "description": "基于浏览器后台定时器的通用多站点会话只读保活工具：零预置域名权限、按需动态授权、单站点独立接口探测与配置、分站点独立日志与桌面保活通知。",
@@ -34,7 +34,7 @@
       "128": "icons/icon128.png"
     },
     "default_popup": "popup.html",
-    "default_title": "多站点会话保活助手"
+    "default_title": "常在线"
   },
   "options_ui": {
     "page": "options.html",
