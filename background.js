@@ -455,7 +455,17 @@ async function refreshActionIconUI(sites, state, bySiteId, sniffing, globalConfi
 
   const lines = ['多站点会话保活助手'];
   if (sniffing) lines.push('状态：正在自动探测接口...');
-  else if (inQuiet) lines.push(`状态：非工作时段静默中 (${globalConfig.workStart}-${globalConfig.workEnd})`);
+  else if (inQuiet) {
+    const ws = globalConfig.workStart || '08:30';
+    const we = globalConfig.workEnd || '20:30';
+    const day = new Date().getDay();
+    const isWeekendQuiet = !!globalConfig.workWeekdaysOnly && (day === 0 || day === 6);
+    lines.push(
+      isWeekendQuiet
+        ? `状态：非工作日静默中（守护时段：周一至周五 ${ws}-${we}）`
+        : `状态：静默时段 ${we}-${ws}（守护时段：${ws}-${we}）`
+    );
+  }
 
   for (const s of sites || []) {
     if (s.enabled) enabledCount += 1;

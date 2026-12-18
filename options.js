@@ -604,6 +604,7 @@ function renderHeaderAndOverview(data) {
 
   const pill = $('statusPill');
   const pillText = $('statusPillText');
+  pill.title = '';
   if (sniffing) {
     pillText.textContent = '接口探测中';
     pill.className = 'status-pill pill-scan';
@@ -611,7 +612,12 @@ function renderHeaderAndOverview(data) {
     pillText.textContent = '全部已暂停';
     pill.className = 'status-pill pill-off';
   } else if (inQuietHours) {
-    pillText.textContent = `静默时段 (${globalConfig.workStart || '08:30'}-${globalConfig.workEnd || '20:30'})`;
+    const ws = globalConfig.workStart || '08:30';
+    const we = globalConfig.workEnd || '20:30';
+    const day = new Date().getDay();
+    const isWeekendQuiet = !!globalConfig.workWeekdaysOnly && (day === 0 || day === 6);
+    pillText.textContent = isWeekendQuiet ? '静默时段 (非工作日)' : `静默时段 (${we}-${ws})`;
+    pill.title = `守护时段：${globalConfig.workWeekdaysOnly ? '周一至周五 ' : '每日 '}${ws}–${we}`;
     pill.className = 'status-pill pill-quiet';
   } else if (enabledSitesCount === sites.length) {
     pillText.textContent = '全部守护中';
@@ -2157,6 +2163,8 @@ document.addEventListener('keydown', (e) => {
   if (tabByKey[e.key]) {
     e.preventDefault();
     switchTab(tabByKey[e.key]);
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
   }
 });
 
