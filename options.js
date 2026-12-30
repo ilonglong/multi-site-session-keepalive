@@ -672,23 +672,83 @@ function renderHeaderAndOverview(data) {
   }
 
   const openTabsTotal = siteSummaries.reduce((acc, s) => acc + s.tabCount, 0);
-  $('badgeOpenTabs').textContent = String(openTabsTotal);
-  $('badgeSites').textContent = String(sites.length);
   const ovCnt = $('overviewSiteCountBadge');
   if (ovCnt) ovCnt.textContent = String(sites.length);
 
-  // 顶部 4 格全局汇总条
+  // 无框画廊式状态摘要（左侧状态主标题 + 右侧 3 项竖线指标）
+  const warningItems = siteSummaries.filter((x) => x.site && x.site.enabled && x.tabCount > 0 && !x.expired && x.failures > 0);
+  const pendingIds = new Set([
+    ...ungrantedItems.map((x) => x.site.id),
+    ...expiredItems.map((x) => x.site.id),
+    ...warningItems.map((x) => x.site.id)
+  ]);
+  const pendingCount = pendingIds.size;
+
+  const digestTitleEl = $('digestTitle');
+  const digestSubEl = $('digestSub');
+  if (digestTitleEl && digestSubEl) {
+    if (sniffing) {
+      digestTitleEl.textContent = '接口探测中';
+      digestTitleEl.className = 'digest-title is-scan';
+    } else if (sites.length === 0) {
+      digestTitleEl.textContent = '尚未配置保活网站';
+      digestTitleEl.className = 'digest-title is-muted';
+    } else if (enabledSitesCount === 0) {
+      digestTitleEl.textContent = '全部已暂停';
+      digestTitleEl.className = 'digest-title is-muted';
+    } else if (inQuietHours) {
+      digestTitleEl.textContent = '静默时段暂停守护';
+      digestTitleEl.className = 'digest-title is-muted';
+    } else {
+      digestTitleEl.textContent = `${enabledSitesCount} 个网站守护中`;
+      digestTitleEl.className = 'digest-title';
+    }
+
+    const subParts = [];
+    if (globalConfig.workHoursEnabled) {
+      const ws = globalConfig.workStart || '08:30';
+      const we = globalConfig.workEnd || '20:30';
+      const prefix = globalConfig.workWeekdaysOnly ? '工作日' : '每日';
+      subParts.push(`${prefix} ${ws}–${we}`);
+    }
+    if (sites.length > 0) {
+      subParts.push(`已启用 ${enabledSitesCount}/${sites.length}`);
+      subParts.push(`已打开 ${openTabsTotal} 个页签`);
+    } else {
+      subParts.push('点击下方「+ 新增保活网站」开始守护');
+    }
+    digestSubEl.textContent = subParts.join(' · ');
+  }
+
   const okCnt = (dailyStats && dailyStats.success) || 0;
   const failCnt = (dailyStats && dailyStats.fail) || 0;
   const totalCnt = okCnt + failCnt;
-  $('sumSites').innerHTML = `${enabledSitesCount}<span class="sum-unit">/ ${sites.length}</span>`;
-  $('sumTabs').textContent = String(openTabsTotal);
-  $('sumToday').innerHTML = `${okCnt}<span class="sum-unit">次</span>`;
+  $('sumToday').innerHTML = `${okCnt}<span class="digest-unit">次</span>`;
   $('sumRate').textContent = totalCnt > 0 ? `${Math.round((okCnt / totalCnt) * 100)}%` : '--';
+
+  const pendingEl = $('sumPending');
+  const pendingWrap = $('digestPendingWrap');
+  if (pendingEl) {
+    pendingEl.textContent = String(pendingCount);
+    if (expiredItems.length > 0) {
+      pendingEl.className = 'digest-v brick';
+    } else if (pendingCount > 0) {
+      pendingEl.className = 'digest-v terra';
+    } else {
+      pendingEl.className = 'digest-v pending-zero';
+    }
+  }
+  if (pendingWrap) {
+    const reasons = [];
+    if (expiredItems.length > 0) reasons.push(`会话失效 ${expiredItems.length}`);
+    if (warningItems.length > 0) reasons.push(`异常重试 ${warningItems.length}`);
+    if (ungrantedItems.length > 0) reasons.push(`待授权 ${ungrantedItems.length}`);
+    pendingWrap.title = reasons.length > 0 ? `需关注站点：${reasons.join('、')}` : '当前无待处理站点';
+  }
 
   // 各网站专属实时保活总览卡片（开关在右上角，底部胶囊保持简洁）
   if (siteSummaries.length === 0) {
-    $('overviewGrid').innerHTML = '<div class="site-bento-card"><span class="muted">尚未配置保活网站，请点击右上角「+ 新增网站」。</span></div>';
+    $('overviewGrid').innerHTML = '<div class="site-bento-card"><span class="muted">尚未配置保活网站，请点击上方「+ 新增保活网站」。</span></div>';
   } else {
     $('overviewGrid').innerHTML = siteSummaries.map((item) => {
       const s = item.site;
@@ -741,14 +801,19 @@ function renderHeaderAndOverview(data) {
 
       return `<div class="site-bento-card ${cardStateClass}" draggable="true" data-site-id="${escapeHtml(s.id)}">
         <div class="site-bento-head">
-          <div class="site-bento-top">
+          <div class="site-bento-identity">
             ${renderFaviconHtml(s, { cachedFavIconUrl: item.favIconUrl })}
-            <span class="site-bento-name">${escapeHtml(s.name)}</span>
-            ${envTagHtml}
-            <span class="halo-dot ${haloClass}"></span>
-            ${tagHtml}
-            ${permTag}
-            ${fastTag}
+            <div class="site-bento-titles">
+              <div class="site-bento-top">
+                <span class="site-bento-name">${escapeHtml(s.name)}</span>
+                ${envTagHtml}
+                <span class="halo-dot ${haloClass}"></span>
+                ${tagHtml}
+                ${permTag}
+                ${fastTag}
+              </div>
+              <div class="site-domain-line" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.siteUrl || s.domain)}</div>
+            </div>
           </div>
 
           <!-- 开启/暂停开关在卡片右上角 -->
@@ -757,11 +822,6 @@ function renderHeaderAndOverview(data) {
             <span class="ios-track"></span>
             <span class="ios-label">${s.enabled ? '开启' : '暂停'}</span>
           </label>
-        </div>
-
-        <div class="site-bento-meta">
-          <div class="site-domain-line" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.siteUrl || s.domain)}</div>
-          <div class="route-pill" title="${escapeHtml(s.method)} ${escapeHtml(s.endpointPath)}">${escapeHtml(s.method)} ${escapeHtml(s.endpointPath)}</div>
         </div>
 
         <div class="site-metrics">
@@ -1024,25 +1084,19 @@ function renderSniffer(data) {
   sel.value = snifferViewSiteId || '';
 
   const allList = (sniffer && sniffer.candidatesBySite && sniffer.candidatesBySite[snifferViewSiteId]) || [];
-  const totalCandidates = Object.values((sniffer && sniffer.candidatesBySite) || {}).reduce((acc, arr) => acc + (arr ? arr.length : 0), 0);
 
   const timerEl = $('snifferTimer');
-  const tabBadge = $('badgeSniffer');
   if (remaining > 0) {
     const activeTarget = sites.find((s) => s.id === sniffer.targetSiteId);
     const activeName = activeTarget ? activeTarget.name : '目标站点';
     timerEl.textContent = `正在探测「${activeName}」，剩余 ${remaining} 秒...`;
     timerEl.style.color = '#C26D3A';
-    tabBadge.textContent = `${remaining}s`;
-    tabBadge.className = 'tab-badge scanning';
     $('btnStartSniff').disabled = true;
     $('btnStopSniff').disabled = false;
     startSniffCountdown();
   } else {
     timerEl.textContent = '未开启探测';
     timerEl.style.color = '#78716C';
-    tabBadge.textContent = String(totalCandidates);
-    tabBadge.className = 'tab-badge';
     $('btnStartSniff').disabled = sites.length === 0;
     $('btnStopSniff').disabled = true;
     stopSniffCountdown();
@@ -1195,8 +1249,6 @@ function getSelectedLogs(data) {
 
 function renderLogsTab(data) {
   const { siteSummaries, systemLogs } = data;
-  const totalLogs = siteSummaries.reduce((acc, s) => acc + s.logCount, 0) + (systemLogs || []).length;
-  $('badgeLogs').textContent = String(totalLogs);
 
   const validIds = new Set(siteSummaries.map((s) => s.site.id));
   validIds.add('__system__');
@@ -1283,7 +1335,7 @@ async function runEndpointTest(boxId, siteCfg, origin) {
   ].join('\n'));
 }
 
-// ---------- 顶部全部开启 / 全部暂停 / 立即保活 ----------
+// ---------- 概览页全部开启 / 全部暂停 / 立即保活 ----------
 $('btnEnableAll').addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ type: 'SET_ALL_SITES_ENABLED', enabled: true });
   await loadAll(false);
@@ -2002,7 +2054,7 @@ $('btnExportAll').addEventListener('click', () => {
         return cleaned;
       })
     : selectedSites;
-  const manifestVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '2.8.0';
+  const manifestVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '2.9.0';
   const bundle = {
     version: manifestVer,
     author: 'Juno',
@@ -2032,6 +2084,69 @@ $('btnExportAll').addEventListener('click', () => {
   }
 });
 
+let importMode = 'merge'; // 'merge' | 'overwrite'
+let importConflictPolicy = 'keep'; // 'keep' | 'update'
+
+function updateImportModeUI() {
+  const modeGroup = $('importModeGroup');
+  if (modeGroup) {
+    modeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      const active = btn.dataset.importMode === importMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+  const conflictWrap = $('importConflictWrap');
+  if (conflictWrap) {
+    conflictWrap.hidden = importMode !== 'merge';
+  }
+  const conflictGroup = $('importConflictGroup');
+  if (conflictGroup) {
+    conflictGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      const active = btn.dataset.conflict === importConflictPolicy;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+  const hint = $('importModeHint');
+  if (hint) {
+    if (importMode === 'overwrite') {
+      hint.textContent = '覆盖模式：用导入文件中的站点列表和全局策略完全替换当前配置（导入前会二次确认，现有运行日志保留）。';
+      hint.classList.add('is-warn');
+    } else if (importConflictPolicy === 'update') {
+      hint.textContent = '合并模式：保留未冲突的本地站点与全局策略，新站点自动追加，重复站点按导入内容覆盖更新（保留原站点 ID 与日志关联）。';
+      hint.classList.remove('is-warn');
+    } else {
+      hint.textContent = '合并模式：保留本地已有站点与全局策略，仅追加新站点；按站点 ID 或「域名 + 接口路径」识别重复站点。';
+      hint.classList.remove('is-warn');
+    }
+  }
+  const btn = $('btnImportAll');
+  if (btn) {
+    btn.textContent = importMode === 'merge' ? '导入配置 · 合并 (JSON)' : '导入配置 · 覆盖 (JSON)';
+  }
+}
+
+const importModeGroupEl = $('importModeGroup');
+if (importModeGroupEl) {
+  importModeGroupEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-import-mode]');
+    if (!btn) return;
+    importMode = btn.dataset.importMode === 'overwrite' ? 'overwrite' : 'merge';
+    updateImportModeUI();
+  });
+}
+
+const importConflictGroupEl = $('importConflictGroup');
+if (importConflictGroupEl) {
+  importConflictGroupEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-conflict]');
+    if (!btn) return;
+    importConflictPolicy = btn.dataset.conflict === 'update' ? 'update' : 'keep';
+    updateImportModeUI();
+  });
+}
+
 $('btnImportAll').addEventListener('click', () => {
   $('fileImportAll').value = '';
   $('fileImportAll').click();
@@ -2045,11 +2160,21 @@ $('fileImportAll').addEventListener('change', async (e) => {
     if (!parsed || !Array.isArray(parsed.sites)) {
       throw new Error('JSON 文件格式不正确（缺少 sites 列表）');
     }
-    await chrome.runtime.sendMessage({
+    const existingCount = (currentData && Array.isArray(currentData.sites)) ? currentData.sites.length : 0;
+    if (importMode === 'overwrite' && existingCount > 0) {
+      const ok = confirm(`当前已有 ${existingCount} 个保活站点。全量覆盖将替换全部站点与全局策略（导入文件含 ${parsed.sites.length} 个站点，现有运行日志保留），确认继续？`);
+      if (!ok) return;
+    }
+    const resp = await chrome.runtime.sendMessage({
       type: 'IMPORT_ALL',
+      mode: importMode,
+      conflictPolicy: importConflictPolicy,
       globalConfig: parsed.globalConfig || {},
       sites: parsed.sites
     });
+    if (!resp || !resp.ok) {
+      throw new Error((resp && resp.error) || '后台保存失败');
+    }
     editingSiteId = null;
     isNewDraftSite = false;
     siteFormDirty = false;
@@ -2057,11 +2182,43 @@ $('fileImportAll').addEventListener('change', async (e) => {
     const missingCount = (currentData && currentData.siteSummaries)
       ? currentData.siteSummaries.filter((x) => x.hasPermission === false).length
       : 0;
-    if (missingCount > 0) {
-      switchTab('overview', true);
-      setToast(`成功导入 ${parsed.sites.length} 个站点，请点击「一键全部授权」完成域名授权`, 'warn');
+
+    if (importMode === 'merge') {
+      const stats = resp.stats || { added: 0, updated: 0, skipped: 0, total: parsed.sites.length };
+      const parts = [`新增 ${stats.added} 个`, `更新 ${stats.updated} 个`, `跳过 ${stats.skipped} 个`];
+      const detailLines = [`✅ 合并导入完成：${parts.join(' · ')}（当前共 ${stats.total} 个站点，全局策略保持不变）。`];
+      if (Array.isArray(stats.addedNames) && stats.addedNames.length > 0) {
+        detailLines.push(`• 新增：${stats.addedNames.join('、')}`);
+      }
+      if (Array.isArray(stats.updatedNames) && stats.updatedNames.length > 0) {
+        detailLines.push(`• 更新：${stats.updatedNames.join('、')}`);
+      }
+      if (Array.isArray(stats.skippedNames) && stats.skippedNames.length > 0) {
+        detailLines.push(`• 跳过（保留本地）：${stats.skippedNames.join('、')}`);
+      }
+      const sanitizedWarn = Boolean(parsed.sanitized && stats.updated > 0);
+      if (sanitizedWarn) {
+        detailLines.push('⚠️ 该文件为脱敏导出，已更新站点的敏感字段可能已被清空，请访问对应页面自动同步新 Token。');
+      }
+      showTestBox('exportSummaryBox', !sanitizedWarn, detailLines.join('\n'));
+      if (missingCount > 0) {
+        switchTab('overview', true);
+        setToast(`合并导入完成（${parts.join('、')}），请点击「一键全部授权」完成域名授权`, 'warn');
+      } else if (stats.added === 0 && stats.updated === 0 && stats.skipped > 0) {
+        setToast(`无新增站点，已跳过 ${stats.skipped} 个重复站点`, 'warn');
+      } else if (sanitizedWarn) {
+        setToast(`合并导入完成（${parts.join('、')}），已更新站点请注意重新同步 Token`, 'warn');
+      } else {
+        setToast(`合并导入完成：${parts.join('、')}`, 'ok');
+      }
     } else {
-      setToast(`成功导入 ${parsed.sites.length} 个保活网站配置`, 'ok');
+      showTestBox('exportSummaryBox', true, `✅ 已全量覆盖导入 ${parsed.sites.length} 个站点（全局策略已同步更新，现有运行日志保留）。`);
+      if (missingCount > 0) {
+        switchTab('overview', true);
+        setToast(`成功覆盖导入 ${parsed.sites.length} 个站点，请点击「一键全部授权」完成域名授权`, 'warn');
+      } else {
+        setToast(`成功覆盖导入 ${parsed.sites.length} 个保活网站配置`, 'ok');
+      }
     }
   } catch (err) {
     setToast(`导入失败：${err.message}`, 'err');
@@ -2176,17 +2333,15 @@ function initAppVersion() {
   try {
     const ver = chrome.runtime.getManifest && chrome.runtime.getManifest().version;
     if (!ver) return;
-    const text = `v${ver}`;
-    const topEl = $('optionsVersion');
     const footEl = $('optionsFooterVersion');
-    if (topEl) topEl.textContent = text;
-    if (footEl) footEl.textContent = `· ${text}`;
+    if (footEl) footEl.textContent = `· v${ver}`;
   } catch { /* ignore */ }
 }
 
 // 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
 async function bootstrap() {
   initAppVersion();
+  updateImportModeUI();
   await initTheme();
   const rawHash = (location.hash || '#overview').replace(/^#/, '');
   const [tabPart, targetSiteId] = rawHash.split(':');

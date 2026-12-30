@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "常在线",
+    "description": "扩展在浏览器与 Edge 商店显示的名称"
+  },
+  "extensionDescription": {
+    "message": "基于浏览器后台定时器的通用多站点会话只读保活工具：零预置域名权限、按需动态授权、单站点独立接口探测与配置、分站点独立日志与桌面保活通知。",
+    "description": "扩展在浏览器与 Edge 商店显示的简短描述"
+  }
+}

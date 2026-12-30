@@ -109,6 +109,90 @@ function normalizeSite(raw, fallbackIdx = 0) {
   };
 }
 
+function getSiteMatchKey(site) {
+  const domain = normalizeDomain(site && site.domain);
+  const endpoint = String((site && site.endpointPath) || '/').trim() || '/';
+  return domain ? `${domain}::${endpoint}` : '';
+}
+
+function mergeImportedSites(existingSites, importedSites, conflictPolicy = 'keep') {
+  const nextSites = existingSites.map((s) => ({ ...s }));
+  const idIndex = new Map();
+  const keyIndex = new Map();
+  const usedIds = new Set();
+
+  nextSites.forEach((s, idx) => {
+    idIndex.set(s.id, idx);
+    usedIds.add(s.id);
+    const key = getSiteMatchKey(s);
+    if (key && !keyIndex.has(key)) keyIndex.set(key, idx);
+  });
+
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+  const addedNames = [];
+  const updatedNames = [];
+  const skippedNames = [];
+
+  for (let i = 0; i < importedSites.length; i++) {
+    const candidate = normalizeSite(importedSites[i] || {}, nextSites.length + i);
+    const key = getSiteMatchKey(candidate);
+    let matchIdx = -1;
+    if (idIndex.has(candidate.id)) {
+      matchIdx = idIndex.get(candidate.id);
+    } else if (key && keyIndex.has(key)) {
+      matchIdx = keyIndex.get(key);
+    }
+
+    if (matchIdx >= 0) {
+      if (conflictPolicy === 'update') {
+        const existing = nextSites[matchIdx];
+        const oldKey = getSiteMatchKey(existing);
+        const merged = { ...candidate, id: existing.id };
+        nextSites[matchIdx] = merged;
+        if (oldKey && keyIndex.get(oldKey) === matchIdx && oldKey !== key) {
+          keyIndex.delete(oldKey);
+        }
+        if (key) keyIndex.set(key, matchIdx);
+        updated++;
+        updatedNames.push(merged.name);
+      } else {
+        skipped++;
+        skippedNames.push(nextSites[matchIdx].name);
+      }
+    } else {
+      let finalId = candidate.id;
+      let suffix = 1;
+      while (usedIds.has(finalId)) {
+        finalId = `${candidate.id}_${suffix++}`;
+      }
+      const toAdd = finalId === candidate.id ? candidate : { ...candidate, id: finalId };
+      const newIdx = nextSites.length;
+      nextSites.push(toAdd);
+      usedIds.add(toAdd.id);
+      idIndex.set(toAdd.id, newIdx);
+      if (key && !keyIndex.has(key)) keyIndex.set(key, newIdx);
+      added++;
+      addedNames.push(toAdd.name);
+    }
+  }
+
+  return {
+    sites: nextSites,
+    stats: {
+      added,
+      updated,
+      skipped,
+      total: nextSites.length,
+      importedCount: importedSites.length,
+      addedNames,
+      updatedNames,
+      skippedNames
+    }
+  };
+}
+
 function isWithinWorkHours(globalConfig, nowDate = new Date()) {
   if (!globalConfig || !globalConfig.workHoursEnabled) return true;
   if (globalConfig.workWeekdaysOnly) {
@@ -2027,16 +2111,57 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'IMPORT_ALL') {
+      const mode = msg.mode === 'merge' ? 'merge' : 'overwrite';
+      const conflictPolicy = msg.conflictPolicy === 'update' ? 'update' : 'keep';
+      const rawSites = Array.isArray(msg.sites) ? msg.sites : [];
+
+      if (mode === 'merge') {
+        const nextGlobal = { ...DEFAULT_GLOBAL, ...globalConfig };
+        const { sites: nextSites, stats } = mergeImportedSites(sites, rawSites, conflictPolicy);
+        await saveGlobalConfig(nextGlobal);
+        await saveSites(nextSites);
+        await syncDynamicContentScripts(nextSites);
+        appendSystemLog(
+          state,
+          'INFO',
+          `已合并导入配置（策略：${conflictPolicy === 'update' ? '更新已有' : '保留本地'}）：新增 ${stats.added} 个、更新 ${stats.updated} 个、跳过 ${stats.skipped} 个，当前共 ${stats.total} 个保活站点（全局策略保持不变）。`
+        );
+        await saveState(state);
+        await syncActionUI(nextSites, state, sniffer, nextGlobal);
+        sendResponse({
+          ok: true,
+          mode,
+          conflictPolicy,
+          globalConfig: nextGlobal,
+          sites: nextSites,
+          stats
+        });
+        return;
+      }
+
       const importedGlobal = { ...DEFAULT_GLOBAL, ...(msg.globalConfig || {}) };
-      const importedSites = Array.isArray(msg.sites) && msg.sites.length > 0
-        ? msg.sites.map((s, i) => normalizeSite(s, i))
+      const importedSites = rawSites.length > 0
+        ? rawSites.map((s, i) => normalizeSite(s, i))
         : DEFAULT_SITES.map((s, i) => normalizeSite(s, i));
       await saveGlobalConfig(importedGlobal);
       await saveSites(importedSites);
       await syncDynamicContentScripts(importedSites);
-      appendSystemLog(state, 'INFO', `已导入全部配置（共 ${importedSites.length} 个保活站点）。`);
+      appendSystemLog(state, 'INFO', `已覆盖导入全部配置（共 ${importedSites.length} 个保活站点）。`);
       await saveState(state);
-      sendResponse({ ok: true, globalConfig: importedGlobal, sites: importedSites });
+      await syncActionUI(importedSites, state, sniffer, importedGlobal);
+      sendResponse({
+        ok: true,
+        mode,
+        globalConfig: importedGlobal,
+        sites: importedSites,
+        stats: {
+          added: importedSites.length,
+          updated: 0,
+          skipped: 0,
+          total: importedSites.length,
+          importedCount: importedSites.length
+        }
+      });
       return;
     }
 

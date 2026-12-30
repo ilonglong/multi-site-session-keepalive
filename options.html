@@ -137,17 +137,16 @@
 
     /* 顶部画廊式抬头 */
     .topbar {
-      display: flex;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
-      flex-wrap: wrap;
       gap: 16px;
-      margin-bottom: 22px;
+      margin-bottom: 30px;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 10px;
     }
     .brand-mark {
       width: 44px;
@@ -168,23 +167,8 @@
       line-height: 1.25;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 2px 8px;
       flex-wrap: wrap;
-    }
-    .version-pill {
-      display: inline-flex;
-      align-items: center;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-      line-height: 1.4;
-      color: var(--ink-muted);
-      background: var(--bg-subtle);
-      border: 1px solid var(--border);
     }
     .brand-sub {
       font-size: 12.5px;
@@ -197,12 +181,14 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 3px 10px;
+      padding: 5px 11px;
       border-radius: 999px;
       font-family: var(--font-sans);
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
       letter-spacing: 0;
+      white-space: nowrap;
+      flex-shrink: 0;
       border: 1px solid transparent;
     }
     .status-pill .sdot {
@@ -217,11 +203,13 @@
     .pill-scan { background: var(--terracotta-soft); color: var(--terracotta); border-color: var(--terracotta-border); }
     .pill-scan .sdot { background: var(--terracotta); }
 
-    .top-actions {
+    /* 顶栏右侧状态与工具区 */
+    .top-right {
+      justify-self: end;
       display: flex;
       align-items: center;
-      gap: 9px;
-      flex-wrap: wrap;
+      gap: 10px;
+      min-width: 0;
     }
 
     /* 主题切换圆形按钮 */
@@ -229,6 +217,7 @@
       width: 36px;
       height: 36px;
       padding: 0;
+      flex-shrink: 0;
       border-radius: 50%;
       display: inline-flex;
       align-items: center;
@@ -286,11 +275,6 @@
     .floating-toast.toast-warn .toast-dot { background: #FBBF24; }
 
     /* #9 暖沙居中胶囊式 5 页签导航 + 液态滑动白底指示器 */
-    .tab-wrap {
-      display: flex;
-      justify-content: center;
-      margin-bottom: 24px;
-    }
     .tab-bar {
       position: relative;
       display: inline-flex;
@@ -301,6 +285,10 @@
       padding: 5px;
       max-width: 100%;
       overflow-x: auto;
+    }
+    @media (max-width: 1010px) {
+      .topbar { grid-template-columns: minmax(0, 1fr) auto; }
+      .tab-bar { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
     }
     .tab-slider {
       position: absolute;
@@ -343,22 +331,19 @@
       font-weight: 600;
     }
     .tab-btn.active .ic { color: var(--sage); }
-    .tab-badge {
-      padding: 1px 6px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      background: rgba(128, 120, 110, 0.13);
-      color: var(--ink-secondary);
+    @media (max-width: 1080px) {
+      .tab-btn { padding-inline: 12px; gap: 5px; }
     }
-    .tab-btn.active .tab-badge {
-      background: var(--sage-soft);
-      color: var(--sage);
+    @media (max-width: 580px) {
+      .tab-btn .ic { display: none; }
     }
-    .tab-badge.scanning {
-      background: var(--terracotta);
-      color: #fff;
+    @media (max-width: 480px) {
+      body { padding-inline: 12px; }
+      .brand, .brand-text h1 { gap: 6px; }
+      .top-right { gap: 6px; }
+      .status-pill { padding: 4px 8px; font-size: 11px; }
+      .tab-bar { gap: 1px; }
+      .tab-btn { padding-inline: 9px; gap: 3px; }
     }
 
     .tab-panel { display: none; animation: fadeIn 0.2s ease; }
@@ -428,17 +413,85 @@
     .desc { color: var(--ink-muted); font-size: 12.5px; margin: 0 0 16px; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
+    .site-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .batch-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .batch-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+    .batch-btn {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 12px;
+      font-weight: 500;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .batch-btn:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      color: var(--ink);
+    }
+    .batch-btn-enable:hover:not(:disabled) { color: var(--sage); background: var(--sage-soft); }
+    .batch-btn-pause:hover:not(:disabled) { color: var(--terracotta); background: var(--terracotta-soft); }
+    .batch-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
     .top-btn {
-      height: 36px;
-      padding: 0 16px;
-      font-size: 12.5px;
+      height: 30px;
+      padding: 0 12px;
+      font-size: 12px;
       font-weight: 600;
       border-radius: 999px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 5px;
       white-space: nowrap;
+    }
+    .top-btn-ghost {
+      background: var(--surface);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+    .top-btn-ghost:hover:not(:disabled) {
+      border-color: var(--sage-border);
+      color: var(--sage);
+      background: var(--sage-soft);
+    }
+    .top-btn-primary {
+      background: var(--sage);
+      color: #fff;
+      border: 1px solid var(--sage);
+      box-shadow: 0 2px 6px rgba(31, 92, 75, 0.16);
+    }
+    .top-btn-primary:hover:not(:disabled) {
+      background: var(--sage-hover);
+      border-color: var(--sage-hover);
     }
     .top-btn-enable {
       background: var(--sage-soft);
@@ -468,23 +521,104 @@
     }
 
     /* ========================================
-       页签 1：顶部汇总条 + 分站点实时保活总览卡片
+       页签 1：无框画廊式状态摘要 + 分站点实时保活总览卡片
        ======================================== */
-    .summary-strip {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 18px;
+    .overview-digest {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px 36px;
+      padding: 6px 2px 26px;
     }
-    @media (max-width: 820px) {
-      .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .digest-lead {
+      min-width: 0;
+      flex: 1;
+    }
+    .digest-title {
+      font-family: var(--font-serif);
+      font-size: 30px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.01em;
+      color: var(--sage);
+    }
+    .digest-title.is-muted { color: var(--ink-secondary); }
+    .digest-title.is-scan { color: var(--terracotta); }
+    .digest-sub {
+      margin-top: 6px;
+      font-size: 13px;
+      color: var(--ink-muted);
+      letter-spacing: 0.01em;
+    }
+    .digest-stats {
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .digest-stat {
+      padding: 2px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .digest-stat:first-child { padding-left: 0; }
+    .digest-stat:last-child { padding-right: 0; }
+    .digest-stat + .digest-stat {
+      border-left: 1px solid var(--border);
+    }
+    .digest-k {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+    .digest-v {
+      font-family: var(--font-serif);
+      font-size: 27px;
+      font-weight: 600;
+      line-height: 1.1;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      white-space: nowrap;
+    }
+    .digest-v.sage { color: var(--sage); }
+    .digest-v.terra { color: var(--terracotta); }
+    .digest-v.brick { color: var(--brick); }
+    .digest-v.pending-zero { color: var(--ink-muted); }
+    .digest-unit {
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+    @media (max-width: 720px) {
+      .overview-digest {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 16px;
+        padding: 4px 2px 20px;
+      }
+      .digest-title { font-size: 25px; }
+      .digest-stats { width: 100%; }
+      .digest-stat { flex: 1; padding: 2px 16px; }
+      .digest-stat:first-child { padding-left: 0; }
+      .digest-stat:last-child { padding-right: 0; }
+      .digest-v { font-size: 23px; }
     }
     .section-head {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      margin: 4px 2px 12px;
+      margin: 10px 2px 16px;
+    }
+    @media (max-width: 510px) {
+      .site-actions { width: 100%; justify-content: flex-start; }
+      .top-btn { padding-inline: 10px; }
     }
     .section-title {
       font-family: var(--font-serif);
@@ -503,75 +637,6 @@
       background: var(--bg-track);
       padding: 1px 8px;
       border-radius: 999px;
-    }
-    .sum-tile {
-      position: relative;
-      background: linear-gradient(180deg, var(--surface) 0%, var(--bg-canvas) 140%);
-      border: 1px solid var(--border-strong);
-      border-radius: 15px;
-      padding: 15px 17px 14px;
-      box-shadow: 0 2px 5px rgba(28, 25, 23, 0.045), 0 8px 18px rgba(28, 25, 23, 0.03);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
-    }
-    .sum-tile:hover {
-      border-color: var(--ink-faint);
-      transform: translateY(-1px);
-      box-shadow: 0 4px 10px rgba(28, 25, 23, 0.06), 0 12px 24px rgba(28, 25, 23, 0.04);
-    }
-    .sum-tile.sum-accent {
-      background: linear-gradient(160deg, var(--surface) 58%, var(--sage-soft) 140%);
-      border-color: var(--sage-border);
-    }
-    .sum-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .sum-label {
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--ink-secondary);
-      letter-spacing: 0.01em;
-    }
-    .sum-icon {
-      width: 26px;
-      height: 26px;
-      border-radius: 8px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      background: var(--bg-subtle);
-      color: var(--ink-secondary);
-      border: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-    .sum-icon.sage {
-      background: var(--sage-soft);
-      color: var(--sage);
-      border-color: var(--sage-border);
-    }
-    .sum-val {
-      font-family: var(--font-serif);
-      font-size: 27px;
-      font-weight: 700;
-      line-height: 1.1;
-      letter-spacing: -0.01em;
-      color: var(--ink);
-      font-variant-numeric: tabular-nums;
-      display: flex;
-      align-items: baseline;
-      gap: 4px;
-    }
-    .sum-val.sage { color: var(--sage); }
-    .sum-unit {
-      font-family: var(--font-sans);
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--ink-muted);
     }
 
     /* #10 在线圆点呼吸波纹动效 */
@@ -735,7 +800,7 @@
       box-shadow: 0 2px 6px rgba(184, 59, 59, 0.05), 0 10px 22px rgba(184, 59, 59, 0.075);
     }
     .site-bento-card.state-expired .site-metrics {
-      border-color: var(--brick-border);
+      background: rgba(184, 59, 59, 0.055);
     }
 
     /* 状态 3：已打开但保活异常/重试中（柔和陶土琥珀顶光 + 琥珀细边框） */
@@ -745,7 +810,7 @@
       box-shadow: 0 2px 6px rgba(194, 109, 58, 0.05), 0 10px 22px rgba(194, 109, 58, 0.07);
     }
     .site-bento-card.state-warning .site-metrics {
-      border-color: var(--terracotta-border);
+      background: rgba(194, 109, 58, 0.06);
     }
 
     /* 状态 4：已打开但处于非工作时段静默 */
@@ -763,8 +828,7 @@
     }
     .site-bento-card.state-unopened .site-bento-name { color: var(--ink-secondary); }
     .site-bento-card.state-unopened .site-metrics {
-      background: transparent;
-      border-style: dashed;
+      background: rgba(128, 120, 110, 0.045);
     }
     .site-bento-card.state-unopened .sm-v { color: var(--ink-secondary); }
     .site-bento-card.state-unopened .pulse-bars { opacity: 0.48; }
@@ -785,7 +849,7 @@
     .site-bento-card.state-paused .sm-v {
       color: var(--ink-muted);
     }
-    .site-bento-card.state-paused .site-bento-meta,
+    .site-bento-card.state-paused .site-domain-line,
     .site-bento-card.state-paused .site-metrics,
     .site-bento-card.state-paused .pulse-row,
     .site-bento-card.state-paused .site-favicon {
@@ -880,20 +944,41 @@
     .site-bento-head {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
       gap: 10px;
+    }
+    .site-bento-head .ios-switch {
+      margin-top: 2px;
+    }
+    .site-bento-identity {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .site-bento-identity .site-favicon {
+      margin-top: 0;
+    }
+    .site-bento-titles {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1;
     }
     .site-bento-top {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px 8px;
       flex-wrap: wrap;
       min-width: 0;
     }
     .site-bento-name {
       font-family: var(--font-serif);
-      font-size: 18px;
+      font-size: 17.5px;
       font-weight: 600;
+      line-height: 1.25;
       color: var(--ink);
     }
     .soft-tag {
@@ -907,45 +992,37 @@
     .soft-tag-brick { background: var(--brick-soft); color: var(--brick); }
     .soft-tag-stone { background: var(--bg-subtle); color: var(--ink-muted); }
 
-    .site-bento-meta {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      width: 100%;
-    }
     .site-domain-line {
       font-size: 12px;
+      line-height: 1.35;
       color: var(--ink-muted);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .route-pill {
-      display: block;
-      width: 100%;
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--ink-secondary);
-      background: var(--bg-subtle);
-      border: 1px solid var(--border);
-      padding: 4px 10px;
-      border-radius: 7px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
 
-    /* 单站点 5 格实时指标 */
+    /* 单站点 5 格实时指标：无框柔底 + 按内容自适应 + 列间距严格均分 + 首尾贴齐 */
     .site-metrics {
       display: grid;
-      grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.78fr) minmax(0, 1.35fr) minmax(0, 0.95fr) minmax(0, 1.07fr);
+      grid-template-columns: repeat(5, auto);
+      justify-content: space-between;
+      align-items: start;
       gap: 8px;
-      background: var(--bg-canvas);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px 12px;
+      background: rgba(128, 120, 110, 0.055);
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
     }
     .sm-item { min-width: 0; }
+    .sm-item:last-child { text-align: right; }
+    @media (max-width: 480px) {
+      .site-metrics {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px 12px;
+        padding: 10px 14px;
+      }
+      .sm-item:last-child { text-align: left; }
+    }
     .sm-k { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
     .sm-v {
       font-family: var(--font-mono);
@@ -1113,12 +1190,12 @@
       border: 1px solid var(--border);
     }
 
-    /* 方案二招牌：一体化文字胶囊操作条（手动保活 · 探测 · 日志 · 编辑） */
+    /* 方案二招牌：一体化无框柔底文字胶囊操作条（打开 · 探测 · 日志 · 编辑） */
     .action-capsule {
       display: inline-flex;
       align-items: center;
-      background: var(--bg-canvas);
-      border: 1px solid var(--border);
+      background: rgba(128, 120, 110, 0.055);
+      border: none;
       border-radius: 999px;
       padding: 3px 5px;
       flex-shrink: 0;
@@ -1651,6 +1728,89 @@
       white-space: nowrap;
       margin-top: 1px;
     }
+
+    /* 导入模式切换条 */
+    .import-mode-bar {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+    }
+    .import-mode-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+    }
+    .import-mode-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .import-mode-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+    .import-conflict-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .import-conflict-wrap[hidden] {
+      display: none;
+    }
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--bg-track);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .seg-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      line-height: 1.4;
+      white-space: nowrap;
+      box-shadow: none;
+      transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .seg-group.sm .seg-btn {
+      padding: 3px 10px;
+      font-size: 11.5px;
+    }
+    .seg-btn:hover:not(.active) {
+      color: var(--ink);
+    }
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--sage);
+      font-weight: 600;
+      box-shadow: var(--shadow-pill);
+    }
+    .seg-btn.active[data-import-mode="overwrite"] {
+      color: var(--brick);
+    }
+    .import-mode-hint {
+      margin-top: 7px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--ink-muted);
+    }
+    .import-mode-hint.is-warn {
+      color: var(--brick);
+    }
     .name-tag-grid {
       display: grid;
       grid-template-columns: 1fr 120px;
@@ -1984,103 +2144,63 @@
           <img src="icons/icon128.png" alt="常在线 Logo" />
         </div>
         <div class="brand-text">
-          <h1>
-            常在线
-            <span id="optionsVersion" class="version-pill"></span>
-            <span id="statusPill" class="status-pill pill-off"><span class="sdot"></span><span id="statusPillText">加载中</span></span>
-          </h1>
-          <div class="brand-sub">静默守护每一次云端会话 · 跨页签后台稳定续期</div>
+          <h1>常在线</h1>
+          <div class="brand-sub">StayOn</div>
         </div>
       </div>
 
-      <div class="top-actions">
-        <button id="btnThemeToggle" class="theme-btn" title="切换主题（跟随系统 / 暖纸浅色 / 暖曜石深色）" aria-label="切换主题">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        </button>
-        <button id="btnEnableAll" class="top-btn top-btn-enable">
-          <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-          <span>全部开启</span>
-        </button>
-        <button id="btnDisableAll" class="top-btn top-btn-pause">
-          <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
-          <span>全部暂停</span>
-        </button>
-        <button id="btnManualAll" class="top-btn top-btn-ping">
-          <svg class="ic" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          <span>全部手动保活</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- 暖沙胶囊式 5 页签导航（含液态滑动白底指示器） -->
-    <div class="tab-wrap">
       <nav class="tab-bar" id="tabBar" role="tablist">
         <span id="tabSlider" class="tab-slider" aria-hidden="true"></span>
         <button class="tab-btn active" data-tab="overview">
           <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span>概览与状态</span>
-          <span id="badgeOpenTabs" class="tab-badge">0</span>
+          <span>概览</span>
         </button>
         <button class="tab-btn" data-tab="sites">
           <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 0 0 0 18M12.5 3a17 17 0 0 1 0 18"/></svg>
-          <span>网站与接口管理</span>
-          <span id="badgeSites" class="tab-badge">0</span>
+          <span>网站</span>
         </button>
         <button class="tab-btn" data-tab="sniffer">
           <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
-          <span>接口自动探测</span>
-          <span id="badgeSniffer" class="tab-badge">0</span>
+          <span>接口探测</span>
         </button>
         <button class="tab-btn" data-tab="strategy">
           <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2"/></svg>
-          <span>全局策略与通知</span>
+          <span>策略</span>
         </button>
         <button class="tab-btn" data-tab="logs">
           <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-          <span>分站点运行日志</span>
-          <span id="badgeLogs" class="tab-badge">0</span>
+          <span>日志</span>
         </button>
       </nav>
-    </div>
+
+      <div class="top-right">
+        <span id="statusPill" class="status-pill pill-off"><span class="sdot"></span><span id="statusPillText">加载中</span></span>
+        <button id="btnThemeToggle" class="theme-btn" title="切换主题（跟随系统 / 暖纸浅色 / 暖曜石深色）" aria-label="切换主题">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </header>
 
     <!-- 页签 1：全局摘要 + 分站点独立实时保活总览 -->
     <section class="tab-panel active" id="panel-overview">
-      <div class="summary-strip">
-        <div class="sum-tile">
-          <div class="sum-head">
-            <span class="sum-label">已启用站点</span>
-            <span class="sum-icon" aria-hidden="true">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 0 0 0 18M12.5 3a17 17 0 0 1 0 18"/></svg>
-            </span>
-          </div>
-          <div id="sumSites" class="sum-val">0</div>
+      <div class="overview-digest">
+        <div class="digest-lead">
+          <div id="digestTitle" class="digest-title">加载中...</div>
+          <div id="digestSub" class="digest-sub">正在读取站点状态</div>
         </div>
-        <div class="sum-tile sum-accent">
-          <div class="sum-head">
-            <span class="sum-label">在线守护页签</span>
-            <span class="sum-icon sage" aria-hidden="true">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-            </span>
+        <div class="digest-stats">
+          <div class="digest-stat">
+            <div class="digest-k">今日总续期</div>
+            <div id="sumToday" class="digest-v">0<span class="digest-unit">次</span></div>
           </div>
-          <div id="sumTabs" class="sum-val sage">0</div>
-        </div>
-        <div class="sum-tile">
-          <div class="sum-head">
-            <span class="sum-label">今日总续期</span>
-            <span class="sum-icon" aria-hidden="true">
-              <svg class="ic" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            </span>
+          <div class="digest-stat">
+            <div class="digest-k">今日成功率</div>
+            <div id="sumRate" class="digest-v sage">--</div>
           </div>
-          <div id="sumToday" class="sum-val">0 <span class="sum-unit">次</span></div>
-        </div>
-        <div class="sum-tile sum-accent">
-          <div class="sum-head">
-            <span class="sum-label">今日整体成功率</span>
-            <span class="sum-icon sage" aria-hidden="true">
-              <svg class="ic" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-            </span>
+          <div class="digest-stat" id="digestPendingWrap">
+            <div class="digest-k">待处理</div>
+            <div id="sumPending" class="digest-v pending-zero">0</div>
           </div>
-          <div id="sumRate" class="sum-val sage">--</div>
         </div>
       </div>
 
@@ -2090,7 +2210,24 @@
           <span id="overviewSiteCountBadge" class="section-count">0</span>
           <span class="drag-hint">· 支持拖动卡片调整顺序</span>
         </div>
-        <button id="btnOverviewAddSite" class="sm top-btn-enable">+ 新增保活网站</button>
+        <div class="site-actions">
+          <div class="batch-group" role="group" aria-label="批量启停">
+            <button id="btnEnableAll" class="batch-btn batch-btn-enable">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>全部开启</span>
+            </button>
+            <span class="batch-sep" aria-hidden="true"></span>
+            <button id="btnDisableAll" class="batch-btn batch-btn-pause">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+              <span>全部暂停</span>
+            </button>
+          </div>
+          <button id="btnManualAll" class="top-btn top-btn-ghost">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span>全部手动保活</span>
+          </button>
+          <button id="btnOverviewAddSite" class="top-btn top-btn-primary">+ 新增保活网站</button>
+        </div>
       </div>
 
       <!-- 域名未授权一键授权条（升级或导入配置后自动出现） -->
@@ -2259,7 +2396,7 @@
               </div>
 
               <div class="field" id="sPostBodyWrap">
-                <label for="sPostBody">POST 请求体（仅 POST 生效，建议通过「接口自动探测」一键填入）</label>
+                <label for="sPostBody">POST 请求体（仅 POST 生效，建议通过「接口探测」一键填入）</label>
                 <textarea id="sPostBody" rows="3" placeholder="{}"></textarea>
               </div>
 
@@ -2271,7 +2408,7 @@
               <div class="field">
                 <div class="label-row">
                   <label for="sExpiredKeywords">该站点额外失效关键字（可选，逗号分隔）</label>
-                  <span class="help-tip tip-left" tabindex="0" data-tip="用于补充该系统特有的鉴权失败返回特征（例如 errcode:40001 或 UNAUTH），会与「全局策略」中的失效关键字自动合并生效。">?</span>
+                  <span class="help-tip tip-left" tabindex="0" data-tip="用于补充该系统特有的鉴权失败返回特征（例如 errcode:40001 或 UNAUTH），会与「策略」中的失效关键字自动合并生效。">?</span>
                 </div>
                 <textarea id="sExpiredKeywords" rows="2" placeholder='可选，例如: "code":401,errcode:40001,token无效'></textarea>
               </div>
@@ -2339,7 +2476,7 @@
     <section class="tab-panel" id="panel-strategy">
       <div class="card">
         <h2>默认桌面通知与页签保护</h2>
-        <p class="desc">各网站的保活开关请在「概览与状态」右上角或「网站与接口管理」中控制（顶部提供「全部开启 / 全部暂停」快捷操作）。</p>
+        <p class="desc">可在「概览」或「网站」中单独开关保活。要批量操作，请在「概览」的「守护站点」栏点击「全部开启」或「全部暂停」。</p>
         <div class="switch-grid">
           <label class="switch-item">
             <input id="gNotifySuccess" type="checkbox" />
@@ -2396,7 +2533,7 @@
         </div>
 
         <h2 style="margin-top:16px;">全局异常重试与失效关键字</h2>
-        <p class="desc">单个网站的闲置阈值与保活间隔请在「网站与接口管理」中分别配置；此处为所有网站共享的异常重试与超时参数。</p>
+        <p class="desc">单个网站的闲置阈值与保活间隔请在「网站」中分别配置；此处为所有网站共享的异常重试与超时参数。</p>
 
         <div class="grid-3">
           <div class="field">
@@ -2467,9 +2604,26 @@
             <span>导出时自动脱敏（清空所有 Token / 签名 / 用户 ID / 加密载荷，适合分享给同事）</span>
           </label>
         </div>
+        <div class="import-mode-bar">
+          <div class="import-mode-row">
+            <span class="import-mode-label">导入模式</span>
+            <div class="seg-group" id="importModeGroup" role="radiogroup" aria-label="导入模式">
+              <button type="button" class="seg-btn active" data-import-mode="merge" aria-pressed="true">合并导入</button>
+              <button type="button" class="seg-btn" data-import-mode="overwrite" aria-pressed="false">全量覆盖</button>
+            </div>
+            <div class="import-conflict-wrap" id="importConflictWrap">
+              <span class="import-mode-sub">同站点冲突：</span>
+              <div class="seg-group sm" id="importConflictGroup" role="radiogroup" aria-label="同站点冲突处理">
+                <button type="button" class="seg-btn active" data-conflict="keep" aria-pressed="true">保留本地</button>
+                <button type="button" class="seg-btn" data-conflict="update" aria-pressed="false">更新已有</button>
+              </div>
+            </div>
+          </div>
+          <div id="importModeHint" class="import-mode-hint">合并模式：保留本地已有站点与全局策略，仅追加新站点；按站点 ID 或「域名 + 接口路径」识别重复站点。</div>
+        </div>
         <div class="btn-row">
           <button id="btnExportAll">导出配置 (JSON)</button>
-          <button id="btnImportAll">导入配置 (JSON)</button>
+          <button id="btnImportAll">导入配置 · 合并 (JSON)</button>
           <input id="fileImportAll" type="file" accept="application/json,.json" style="display:none;" />
           <button id="btnResetAll" class="danger">恢复默认配置</button>
         </div>
