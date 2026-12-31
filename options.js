@@ -2237,12 +2237,6 @@ $('deleteSiteModal').addEventListener('click', (e) => {
   if (e.target === $('deleteSiteModal')) closeDeleteSiteModal();
 });
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('deleteSiteModal') && $('deleteSiteModal').classList.contains('show')) {
-    closeDeleteSiteModal();
-  }
-});
-
 $('btnConfirmDeleteModal').addEventListener('click', async () => {
   if (!pendingDeleteSite) return;
   const site = pendingDeleteSite;
@@ -2789,6 +2783,10 @@ let wizCountdownTimer = null;
 function isWizardOpen() {
   const modal = $('addSiteWizardModal');
   return !!(wizState.open && modal && modal.classList.contains('show'));
+}
+
+function isAnyModalOpen() {
+  return isWizardOpen() || !!document.querySelector('.modal-backdrop.show');
 }
 
 function matchSiteDomainLocal(urlObj, siteDomain) {
@@ -3704,7 +3702,10 @@ $('wizBody').addEventListener('click', async (e) => {
     renderWizard();
     if (nextId === 'custom') {
       const idleInput = $('wizCustomIdle');
-      if (idleInput) idleInput.focus();
+      if (idleInput) {
+        idleInput.focus();
+        if (typeof idleInput.select === 'function') idleInput.select();
+      }
     }
     return;
   }
@@ -3865,15 +3866,34 @@ $('wizFooter').addEventListener('click', async (e) => {
   }
 });
 
-// #17 键盘快捷键：Esc 关闭向导；Cmd/Ctrl + S 保存当前配置；1–5 切换页签
+// 弹窗容器内拦截键盘事件冒泡（除 Escape 外彻底隔绝全局快捷键）
+['addSiteWizardModal', 'deleteSiteModal'].forEach((modalId) => {
+  const modalEl = $(modalId);
+  if (!modalEl) return;
+  ['keydown', 'keypress', 'keyup'].forEach((evtName) => {
+    modalEl.addEventListener(evtName, (e) => {
+      if (e.key !== 'Escape') {
+        e.stopPropagation();
+      }
+    });
+  });
+});
+
+// #17 键盘快捷键：弹窗打开时屏蔽全部全局快捷键（仅支持 Esc 关闭）；常规态支持 Cmd/Ctrl+S 保存与 1–5 切页
 document.addEventListener('keydown', (e) => {
-  if (isWizardOpen()) {
+  if (isAnyModalOpen()) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      closeAddSiteWizard(true);
+      if (isWizardOpen()) {
+        closeAddSiteWizard(true);
+      } else if ($('deleteSiteModal') && $('deleteSiteModal').classList.contains('show')) {
+        closeDeleteSiteModal();
+      }
     }
     return;
   }
+
+  if (e.isComposing || e.keyCode === 229) return;
 
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
     if ($('panel-sites') && $('panel-sites').classList.contains('active')) {
@@ -3887,6 +3907,10 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const target = e.target;
+  if (target && typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable="true"], .modal-backdrop')) {
+    return;
+  }
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) {
     return;
