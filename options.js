@@ -3646,8 +3646,6 @@ async function handleWizardFinish() {
 
 $('btnWizClose').addEventListener('click', () => closeAddSiteWizard(true));
 
-bindModalBackdropDismiss($('addSiteWizardModal'), () => closeAddSiteWizard(true));
-
 $('wizBody').addEventListener('click', async (e) => {
   const modeBtn = e.target.closest('button[data-wiz-mode]');
   if (modeBtn) {
@@ -3873,29 +3871,32 @@ $('wizFooter').addEventListener('click', async (e) => {
   }
 });
 
-// 弹窗容器内拦截键盘事件冒泡（除 Escape 外彻底隔绝全局快捷键）
-['addSiteWizardModal', 'deleteSiteModal'].forEach((modalId) => {
-  const modalEl = $(modalId);
-  if (!modalEl) return;
+// 弹窗容器内拦截键盘事件冒泡（向导弹窗完全屏蔽快捷键与 Esc，防止误关；删除弹窗保留 Esc 关闭）
+const wizModalEl = $('addSiteWizardModal');
+if (wizModalEl) {
   ['keydown', 'keypress', 'keyup'].forEach((evtName) => {
-    modalEl.addEventListener(evtName, (e) => {
+    wizModalEl.addEventListener(evtName, (e) => {
+      e.stopPropagation();
+    });
+  });
+}
+const delModalEl = $('deleteSiteModal');
+if (delModalEl) {
+  ['keydown', 'keypress', 'keyup'].forEach((evtName) => {
+    delModalEl.addEventListener(evtName, (e) => {
       if (e.key !== 'Escape') {
         e.stopPropagation();
       }
     });
   });
-});
+}
 
-// #17 键盘快捷键：弹窗打开时屏蔽全部全局快捷键（仅支持 Esc 关闭）；常规态支持 Cmd/Ctrl+S 保存与 1–5 切页
+// #17 键盘快捷键：弹窗打开时屏蔽全部全局快捷键（向导仅允许显式按钮关闭；删除确认框支持 Esc 关闭）
 document.addEventListener('keydown', (e) => {
   if (isAnyModalOpen()) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !isWizardOpen() && $('deleteSiteModal') && $('deleteSiteModal').classList.contains('show')) {
       e.preventDefault();
-      if (isWizardOpen()) {
-        closeAddSiteWizard(true);
-      } else if ($('deleteSiteModal') && $('deleteSiteModal').classList.contains('show')) {
-        closeDeleteSiteModal();
-      }
+      closeDeleteSiteModal();
     }
     return;
   }
