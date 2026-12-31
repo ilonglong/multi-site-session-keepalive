@@ -866,9 +866,17 @@ function renderHeaderAndOverview(data) {
 
   const openTabsTotal = siteSummaries.reduce((acc, s) => acc + s.tabCount, 0);
   const ovCnt = $('overviewSiteCountBadge');
-  if (ovCnt) ovCnt.textContent = String(sites.length);
+  if (ovCnt) {
+    if (sites.length === 0) {
+      ovCnt.textContent = '0';
+      ovCnt.className = 'section-count';
+    } else {
+      ovCnt.textContent = `${guardedSitesCount} 运行 / 共 ${sites.length}`;
+      ovCnt.className = guardedSitesCount > 0 ? 'section-count is-active' : 'section-count';
+    }
+  }
 
-  // 无框画廊式状态摘要（左侧状态主标题 + 右侧 3 项竖线指标）
+  // 无框画廊式状态摘要（左侧大号守护比例锚点 + 右侧 3 项竖线指标）
   const warningItems = siteSummaries.filter((x) => x.site && x.site.enabled && x.tabCount > 0 && !x.expired && x.failures > 0);
   const pendingIds = new Set([
     ...ungrantedItems.map((x) => x.site.id),
@@ -880,21 +888,38 @@ function renderHeaderAndOverview(data) {
   const digestTitleEl = $('digestTitle');
   const digestSubEl = $('digestSub');
   if (digestTitleEl && digestSubEl) {
+    const renderHeroCount = (num, total, haloCls, labelText, muted) => `
+      <span class="digest-count-wrap">
+        <span class="digest-num${muted ? ' is-muted' : ''}">${num}</span>
+        <span class="digest-slash">/ ${total}</span>
+      </span>
+      <span class="digest-label-wrap">
+        <span class="halo-dot ${haloCls}"></span>
+        <span class="digest-label${muted ? ' is-muted' : ''}">${escapeHtml(labelText)}</span>
+      </span>
+    `;
+
     if (sniffing) {
-      digestTitleEl.textContent = '接口探测中';
       digestTitleEl.className = 'digest-title is-scan';
+      digestTitleEl.innerHTML = `<span class="digest-label-wrap"><span class="halo-dot halo-terra"></span><span class="digest-label is-scan">接口探测中</span></span>`;
     } else if (sites.length === 0) {
-      digestTitleEl.textContent = '尚未配置保活网站';
       digestTitleEl.className = 'digest-title is-muted';
+      digestTitleEl.innerHTML = `<span class="digest-label is-muted">尚未配置保活网站</span>`;
     } else if (enabledSitesCount === 0) {
-      digestTitleEl.textContent = '全部已暂停';
       digestTitleEl.className = 'digest-title is-muted';
+      digestTitleEl.innerHTML = renderHeroCount(0, sites.length, 'halo-muted', '全部已暂停', true);
     } else if (inQuietHours) {
-      digestTitleEl.textContent = '静默时段暂停守护';
       digestTitleEl.className = 'digest-title is-muted';
+      digestTitleEl.innerHTML = renderHeroCount(0, sites.length, 'halo-muted', '静默时段暂停守护', true);
+    } else if (guardedSitesCount > 0) {
+      digestTitleEl.className = 'digest-title';
+      digestTitleEl.innerHTML = renderHeroCount(guardedSitesCount, sites.length, 'halo-sage', '个网站守护中', false);
+    } else if (openEnabledItems.length === 0) {
+      digestTitleEl.className = 'digest-title is-muted';
+      digestTitleEl.innerHTML = renderHeroCount(0, sites.length, 'halo-muted', '当前待命中', true);
     } else {
-      digestTitleEl.textContent = `${guardedSitesCount} 个网站守护中`;
-      digestTitleEl.className = guardedSitesCount > 0 ? 'digest-title' : 'digest-title is-muted';
+      digestTitleEl.className = 'digest-title is-muted';
+      digestTitleEl.innerHTML = renderHeroCount(0, sites.length, expiredItems.length > 0 ? 'halo-brick' : 'halo-terra', '已打开站点需关注', true);
     }
 
     const subParts = [];
@@ -905,11 +930,11 @@ function renderHeaderAndOverview(data) {
       subParts.push(`${prefix} ${ws}–${we}`);
     }
     if (sites.length > 0) {
-      subParts.push(`已启用 ${enabledSitesCount}/${sites.length}`);
+      subParts.push(`已启用 ${enabledSitesCount} 站`);
       subParts.push(
         openTabsTotal > 0
-          ? `已打开 ${openSitesCount} 站 / ${openTabsTotal} 页签`
-          : '已打开 0 个页签'
+          ? `已打开 ${openSitesCount} 站 · ${openTabsTotal} 页签`
+          : '尚未打开已启用站点网页'
       );
     } else {
       subParts.push('点击下方「+ 新增保活网站」开始守护');
@@ -951,35 +976,41 @@ function renderHeaderAndOverview(data) {
       const s = item.site;
       let haloClass = 'halo-muted';
       let cardStateClass = 'state-unopened';
-      let tagHtml = '<span class="soft-tag soft-tag-stone">未打开</span>';
+      let tagClass = 'soft-tag-stone';
+      let tagText = '未打开';
 
       if (!s.enabled) {
         haloClass = 'halo-muted';
         cardStateClass = 'state-paused';
-        tagHtml = item.tabCount > 0
-          ? `<span class="soft-tag soft-tag-stone">已暂停 · ${item.tabCount} 页签</span>`
-          : '<span class="soft-tag soft-tag-stone">已暂停</span>';
+        tagClass = 'soft-tag-stone';
+        tagText = item.tabCount > 0 ? `已暂停 · ${item.tabCount} 页签` : '已暂停';
       } else if (item.tabCount === 0) {
         haloClass = 'halo-muted';
         cardStateClass = 'state-unopened';
-        tagHtml = '<span class="soft-tag soft-tag-stone">未打开</span>';
+        tagClass = 'soft-tag-stone';
+        tagText = '未打开';
       } else if (item.expired) {
         haloClass = 'halo-brick';
         cardStateClass = 'state-expired';
-        tagHtml = '<span class="soft-tag soft-tag-brick">会话失效</span>';
+        tagClass = 'soft-tag-brick';
+        tagText = '会话失效';
       } else if (item.failures > 0) {
         haloClass = 'halo-terra';
         cardStateClass = 'state-warning';
-        tagHtml = `<span class="soft-tag soft-tag-terra">异常重试 (${item.failures})</span>`;
+        tagClass = 'soft-tag-terra';
+        tagText = `异常重试 (${item.failures})`;
       } else if (inQuietHours) {
         haloClass = 'halo-muted';
         cardStateClass = 'state-quiet';
-        tagHtml = `<span class="soft-tag soft-tag-stone">静默时段 · ${item.tabCount} 页签</span>`;
+        tagClass = 'soft-tag-stone';
+        tagText = `静默时段 · ${item.tabCount} 页签`;
       } else {
         haloClass = 'halo-sage';
         cardStateClass = 'state-active';
-        tagHtml = `<span class="soft-tag soft-tag-sage">${item.tabCount} 页签守护中</span>`;
+        tagClass = 'soft-tag-sage';
+        tagText = `${item.tabCount} 页签守护中`;
       }
+      const tagHtml = `<span class="soft-tag ${tagClass}"><span class="halo-dot ${haloClass}"></span>${escapeHtml(tagText)}</span>`;
 
       const fastTag = s.intervalMin <= 2
         ? '<span class="soft-tag soft-tag-terra" title="保活间隔 ≤2 分钟，验证完建议改回 10~15 分钟">测试高频</span>'
@@ -1009,7 +1040,6 @@ function renderHeaderAndOverview(data) {
               ${renderFaviconHtml(s, { cachedFavIconUrl: item.favIconUrl })}
               <span class="compact-name">${escapeHtml(s.name)}</span>
               ${envTagHtml}
-              <span class="halo-dot ${haloClass}"></span>
               ${tagHtml}
               ${permTag}
               ${fastTag}
@@ -1037,7 +1067,6 @@ function renderHeaderAndOverview(data) {
               <div class="site-bento-top">
                 <span class="site-bento-name">${escapeHtml(s.name)}</span>
                 ${envTagHtml}
-                <span class="halo-dot ${haloClass}"></span>
                 ${tagHtml}
                 ${permTag}
                 ${fastTag}
