@@ -2544,7 +2544,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'DELETE_SITE') {
-      const deletedSite = sites.find((s) => s.id === msg.siteId) || null;
+      const deletedIndex = sites.findIndex((s) => s.id === msg.siteId);
+      const deletedSite = deletedIndex >= 0 ? sites[deletedIndex] : null;
+      const deletedSnapshot = (msg.includeUndoSnapshot && deletedSite)
+        ? {
+            site: deletedSite,
+            index: deletedIndex,
+            state: {
+              lastActivity: state.lastActivityBySite[msg.siteId],
+              lastSuccess: state.lastSuccessBySite[msg.siteId],
+              lastAttempt: state.lastAttemptBySite[msg.siteId],
+              failures: state.failuresBySite[msg.siteId],
+              expired: state.expiredBySite[msg.siteId],
+              lastSkipKey: state.lastSkipKeyBySite[msg.siteId],
+              needTokenSync: state.needTokenSyncBySite[msg.siteId],
+              lastTokenSyncAt: state.lastTokenSyncAtBySite[msg.siteId],
+              dailyStats: state.dailyStatsBySite[msg.siteId],
+              recentPulses: state.recentPulsesBySite[msg.siteId],
+              favIcon: state.favIconBySite ? state.favIconBySite[msg.siteId] : undefined,
+              logs: state.logsBySite[msg.siteId]
+            },
+            snifferCandidates: sniffer.candidatesBySite ? sniffer.candidatesBySite[msg.siteId] : undefined
+          }
+        : null;
       const nextSites = sites.filter((s) => s.id !== msg.siteId);
       await saveSites(nextSites);
       delete state.lastActivityBySite[msg.siteId];
@@ -2599,8 +2621,87 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ok: true,
         sites: nextSites,
         permissionRevoked,
-        permissionKeptReason
+        permissionKeptReason,
+        deletedSnapshot
       });
+      return;
+    }
+
+    if (msg.type === 'RESTORE_SITE') {
+      const snap = msg.snapshot;
+      if (!snap || !snap.site || !snap.site.id) {
+        sendResponse({ ok: false, error: '无效的站点恢复快照' });
+        return;
+      }
+      const restored = normalizeSite(snap.site, sites.length);
+      const nextSites = sites.filter((s) => s.id !== restored.id);
+      const insertIdx = Number.isFinite(Number(snap.index))
+        ? Math.max(0, Math.min(nextSites.length, Number(snap.index)))
+        : nextSites.length;
+      nextSites.splice(insertIdx, 0, restored);
+
+      const st = snap.state || {};
+      const id = restored.id;
+      if (st.lastActivity !== undefined) state.lastActivityBySite[id] = st.lastActivity;
+      if (st.lastSuccess !== undefined) state.lastSuccessBySite[id] = st.lastSuccess;
+      if (st.lastAttempt !== undefined) state.lastAttemptBySite[id] = st.lastAttempt;
+      if (st.failures !== undefined) state.failuresBySite[id] = st.failures;
+      if (st.expired !== undefined) state.expiredBySite[id] = st.expired;
+      if (st.lastSkipKey !== undefined) state.lastSkipKeyBySite[id] = st.lastSkipKey;
+      if (st.needTokenSync !== undefined) state.needTokenSyncBySite[id] = st.needTokenSync;
+      if (st.lastTokenSyncAt !== undefined) state.lastTokenSyncAtBySite[id] = st.lastTokenSyncAt;
+      if (st.dailyStats !== undefined) state.dailyStatsBySite[id] = st.dailyStats;
+      if (st.recentPulses !== undefined) state.recentPulsesBySite[id] = st.recentPulses;
+      if (st.favIcon !== undefined) {
+        if (!state.favIconBySite) state.favIconBySite = {};
+        state.favIconBySite[id] = st.favIcon;
+      }
+      if (Array.isArray(st.logs)) state.logsBySite[id] = st.logs;
+      if (Array.isArray(snap.snifferCandidates)) {
+        if (!sniffer.candidatesBySite) sniffer.candidatesBySite = {};
+        sniffer.candidatesBySite[id] = snap.snifferCandidates;
+      }
+
+      await saveSites(nextSites);
+      await saveState(state);
+      await saveSniffer(sniffer);
+      await syncDynamicContentScripts(nextSites);
+      await injectContentScriptToMatchingTabs(restored);
+      await syncActionUI(nextSites, state, sniffer, globalConfig);
+      sendResponse({ ok: true, site: restored, sites: nextSites });
+      return;
+    }
+
+    if (msg.type === 'REVOKE_DELETED_SITE_PERMISSION') {
+      const targetSite = msg.site;
+      if (!targetSite || !targetSite.domain) {
+        sendResponse({ ok: true, permissionRevoked: false, permissionKeptReason: 'invalid' });
+        return;
+      }
+      const removableOrigins = getRemovableOriginPatterns(targetSite, sites);
+      let permissionRevoked = false;
+      let permissionKeptReason = '';
+      if (removableOrigins.length === 0) {
+        permissionKeptReason = 'shared';
+      } else {
+        const grantedOrigins = [];
+        for (const pat of removableOrigins) {
+          const has = await chrome.permissions.contains({ origins: [pat] }).catch(() => false);
+          if (has) grantedOrigins.push(pat);
+        }
+        if (grantedOrigins.length > 0) {
+          permissionRevoked = await chrome.permissions.remove({ origins: grantedOrigins }).catch(() => false);
+          if (permissionRevoked) {
+            appendSystemLog(state, 'INFO', `已撤销已删除站点「${targetSite.name || targetSite.domain}」的域名权限（${targetSite.domain}）。`);
+            await saveState(state);
+          } else {
+            permissionKeptReason = 'failed';
+          }
+        } else {
+          permissionKeptReason = 'not_granted';
+        }
+      }
+      sendResponse({ ok: true, permissionRevoked, permissionKeptReason });
       return;
     }
 

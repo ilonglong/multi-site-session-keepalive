@@ -40,6 +40,10 @@ function fmtAgo(ts) {
 }
 
 let toastHideTimer = null;
+let toastActionHandler = null;
+let toastExpireHandler = null;
+let pendingUndoDelete = null;
+let recentlyRestoredSiteId = null;
 let currentThemeMode = 'auto';
 let isDraggingCard = false;
 let dragBlockedByControl = false;
@@ -177,16 +181,72 @@ async function initTheme() {
   }
 }
 
-function setToast(text, kind = 'ok') {
+function clearToastVisual() {
+  const el = $('floatingToast');
+  const actionBtn = $('floatingToastAction');
+  if (toastHideTimer) {
+    clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+  }
+  toastActionHandler = null;
+  if (el) {
+    el.classList.remove('show', 'has-action');
+  }
+  if (actionBtn) {
+    actionBtn.hidden = true;
+    actionBtn.classList.remove('is-counting');
+    actionBtn.textContent = '';
+  }
+}
+
+function flushToastExpire() {
+  if (!toastExpireHandler) return;
+  const fn = toastExpireHandler;
+  toastExpireHandler = null;
+  try { fn(); } catch { /* ignore */ }
+}
+
+function setToast(text, kind = 'ok', options = null) {
   const el = $('floatingToast');
   const txt = $('floatingToastText');
+  const actionBtn = $('floatingToastAction');
   if (!el || !txt) return;
+
+  flushToastExpire();
+  clearToastVisual();
+
+  const opts = options && typeof options === 'object' ? options : null;
+  const hasAction = !!(opts && opts.actionLabel && typeof opts.onAction === 'function' && actionBtn);
+  const duration = Math.max(1200, Number(opts && opts.duration) || (hasAction ? 5500 : 3200));
+
   txt.textContent = text;
-  el.className = `floating-toast toast-${kind} show`;
-  if (toastHideTimer) clearTimeout(toastHideTimer);
+  el.className = `floating-toast toast-${kind} show${hasAction ? ' has-action' : ''}`;
+
+  if (hasAction) {
+    toastActionHandler = opts.onAction;
+    toastExpireHandler = typeof opts.onExpire === 'function' ? opts.onExpire : null;
+    actionBtn.textContent = opts.actionLabel;
+    actionBtn.style.setProperty('--undo-ms', `${duration}ms`);
+    actionBtn.hidden = false;
+    actionBtn.classList.remove('is-counting');
+    void actionBtn.offsetWidth;
+    actionBtn.classList.add('is-counting');
+  }
+
   toastHideTimer = setTimeout(() => {
-    el.classList.remove('show');
-  }, 3200);
+    clearToastVisual();
+    flushToastExpire();
+  }, duration);
+}
+
+const floatingToastActionBtn = $('floatingToastAction');
+if (floatingToastActionBtn) {
+  floatingToastActionBtn.addEventListener('click', () => {
+    const fn = toastActionHandler;
+    toastExpireHandler = null;
+    clearToastVisual();
+    if (typeof fn === 'function') fn();
+  });
 }
 
 function normalizeDomain(raw) {
@@ -767,10 +827,17 @@ function renderOverviewCards(summaries, renderContent) {
   const cards = items.map(item => {
     const card = oldCards.get(item.site.id) || document.createElement('div');
     card.dataset.siteId = item.site.id;
-    card.draggable = true;
+    card.draggable = false;
     card.innerHTML = renderContent(item, card);
+    if (recentlyRestoredSiteId && item.site.id === recentlyRestoredSiteId) {
+      card.classList.add('is-restoring');
+      setTimeout(() => card.classList.remove('is-restoring'), 520);
+    }
     return card;
   });
+  if (recentlyRestoredSiteId && items.some((x) => x.site.id === recentlyRestoredSiteId)) {
+    recentlyRestoredSiteId = null;
+  }
   if (!changed) return;
   grid.replaceChildren(...cards);
 
@@ -1833,84 +1900,1123 @@ $('overviewGrid').addEventListener('mouseleave', () => {
   resetCardTilt(activeTiltCard);
 });
 
-// 概览页 Bento 卡片上下左右拖拽排序（与弹窗实时同步）
-$('overviewGrid').addEventListener('mousedown', (e) => {
-  dragBlockedByControl = !!e.target.closest('button, input, label.ios-switch, .action-capsule');
-});
+// ========================================
+// 概览页 Bento 卡片：长按/拖拽排序 + 底部磁吸销毁坞 + Canvas 粒子湮灭引擎
+// ========================================
+const AnnihilationFX = (() => {
+  const MAX_PARTICLES = 900;
+  let canvas = null;
+  let ctx = null;
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let particles = [];
+  let shockwaves = [];
+  let rafId = 0;
+  let lastTs = 0;
 
-$('overviewGrid').addEventListener('dragstart', (e) => {
-  const card = e.target.closest('.site-bento-card[data-site-id]');
-  if (!card || dragBlockedByControl) {
-    e.preventDefault();
+  function isDarkTheme() {
+    return document.documentElement.dataset.theme === 'dark';
+  }
+
+  function isReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function ensureCanvas() {
+    if (!canvas) canvas = $('annihilationCanvas');
+    if (!canvas) return false;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!ctx || width !== w || height !== h || dpr !== nextDpr) {
+      width = w;
+      height = h;
+      dpr = nextDpr;
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      ctx = canvas.getContext('2d');
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    canvas.classList.add('is-active');
+    return !!ctx;
+  }
+
+  function getCardPalette(stateClass = '') {
+    const dark = isDarkTheme();
+    const accentByState = {
+      'state-active': dark ? '#3FA688' : '#1F5C4B',
+      'state-expired': dark ? '#EB6E6E' : '#B83B3B',
+      'state-warning': dark ? '#E08B5A' : '#C26D3A',
+      'state-quiet': dark ? '#948C82' : '#78716C',
+      'state-unopened': dark ? '#8C847B' : '#948C82',
+      'state-paused': dark ? '#756D65' : '#9A9288'
+    };
+    const accent = accentByState[stateClass] || (dark ? '#3FA688' : '#1F5C4B');
+    if (dark) {
+      return {
+        dark: true,
+        matter: ['#4A433C', '#6A6158', '#968C80', '#C6BEB4', '#332E29'],
+        ember: ['#FF7B54', '#EB6E6E', '#F5B971', '#E08B5A', accent],
+        shard: ['#3A342E', '#574F47', '#80766B', '#C26D3A'],
+        ringPrimary: 'rgba(235, 110, 110, ',
+        ringSecondary: 'rgba(245, 185, 113, '
+      };
+    }
+    return {
+      dark: false,
+      matter: ['#D5CEC2', '#B5ACA0', '#7D756C', '#4A443F', '#E6DFD3'],
+      ember: ['#B83B3B', '#C26D3A', '#D9822B', '#D64545', accent],
+      shard: ['#CCC4B6', '#9D9589', '#5A534C', '#C26D3A'],
+      ringPrimary: 'rgba(184, 59, 59, ',
+      ringSecondary: 'rgba(194, 109, 58, '
+    };
+  }
+
+  function pick(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function pushParticle(p) {
+    if (particles.length >= MAX_PARTICLES) {
+      particles.splice(0, Math.max(1, particles.length - MAX_PARTICLES + 1));
+    }
+    particles.push(p);
+  }
+
+  function ensureRunning() {
+    if (rafId) return;
+    lastTs = performance.now();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function spawnShedEmbers(cardRect, dockCenter, stateClass = '') {
+    if (isReducedMotion() || !cardRect || !dockCenter) return;
+    if (!ensureCanvas()) return;
+    const palette = getCardPalette(stateClass);
+    const count = 5;
+    for (let i = 0; i < count; i++) {
+      const edgePick = Math.random();
+      let x;
+      let y;
+      if (edgePick < 0.55) {
+        x = cardRect.left + Math.random() * cardRect.width;
+        y = cardRect.bottom - Math.random() * Math.min(18, cardRect.height * 0.32);
+      } else if (edgePick < 0.78) {
+        x = cardRect.left + Math.random() * 14;
+        y = cardRect.top + Math.random() * cardRect.height;
+      } else {
+        x = cardRect.right - Math.random() * 14;
+        y = cardRect.top + Math.random() * cardRect.height;
+      }
+
+      const dx = dockCenter.x - x;
+      const dy = dockCenter.y - y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const pull = 75 + Math.random() * 95;
+      const swirlSign = Math.random() < 0.5 ? 1 : -1;
+      const swirl = (32 + Math.random() * 55) * swirlSign;
+      const isEmber = Math.random() < 0.65;
+
+      pushParticle({
+        kind: isEmber ? 'ember' : 'matter',
+        x,
+        y,
+        px: x,
+        py: y,
+        vx: (dx / dist) * pull + (-dy / dist) * swirl,
+        vy: (dy / dist) * pull + (dx / dist) * swirl - 16,
+        size: isEmber ? (1.4 + Math.random() * 2.0) : (1.8 + Math.random() * 2.2),
+        color: isEmber ? pick(palette.ember) : pick(palette.matter),
+        age: 0,
+        delay: 0,
+        life: 0.36 + Math.random() * 0.24,
+        drag: 0.94,
+        buoyancy: isEmber ? 42 : 18,
+        vortexX: dockCenter.x,
+        vortexY: dockCenter.y,
+        vortexStrength: 130,
+        swirlDir: swirlSign,
+        turbAmp: 46,
+        turbPhase: Math.random() * Math.PI * 2,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 6,
+        w: 2,
+        h: 2,
+        dark: palette.dark
+      });
+    }
+    ensureRunning();
+  }
+
+  function triggerAnnihilationBurst(cardRect, dockCenter, meta = {}) {
+    if (!cardRect || !dockCenter) return;
+    if (!ensureCanvas()) return;
+    const palette = getCardPalette(meta.stateClass || '');
+    const cx = cardRect.left + cardRect.width / 2;
+    const cy = cardRect.top + cardRect.height / 2;
+
+    if (isReducedMotion()) {
+      shockwaves.push({
+        x: dockCenter.x,
+        y: dockCenter.y,
+        r0: 18,
+        r1: 72,
+        age: 0,
+        delay: 0,
+        duration: 0.28,
+        colorPrefix: palette.ringPrimary,
+        lineWidth: 2
+      });
+      for (let i = 0; i < 24; i++) {
+        const x = cardRect.left + Math.random() * cardRect.width;
+        const y = cardRect.top + Math.random() * cardRect.height;
+        pushParticle({
+          kind: i % 2 === 0 ? 'ember' : 'matter',
+          x,
+          y,
+          px: x,
+          py: y,
+          vx: (Math.random() - 0.5) * 28,
+          vy: -14 - Math.random() * 24,
+          size: 2.2 + Math.random() * 1.8,
+          color: i % 2 === 0 ? pick(palette.ember) : pick(palette.matter),
+          age: 0,
+          delay: 0,
+          life: 0.26 + Math.random() * 0.14,
+          drag: 0.92,
+          buoyancy: 14,
+          vortexX: dockCenter.x,
+          vortexY: dockCenter.y,
+          vortexStrength: 0,
+          swirlDir: 1,
+          turbAmp: 8,
+          turbPhase: 0,
+          rot: 0,
+          vRot: 0,
+          w: 2,
+          h: 2,
+          dark: palette.dark
+        });
+      }
+      ensureRunning();
+      return;
+    }
+
+    // 双层能量涟漪（销毁中心 + 卡片中心微闪）
+    shockwaves.push(
+      {
+        x: dockCenter.x,
+        y: dockCenter.y,
+        r0: 16,
+        r1: 138,
+        age: 0,
+        delay: 0,
+        duration: 0.48,
+        colorPrefix: palette.ringPrimary,
+        lineWidth: 2.4
+      },
+      {
+        x: dockCenter.x,
+        y: dockCenter.y,
+        r0: 8,
+        r1: 96,
+        age: 0,
+        delay: 0.055,
+        duration: 0.38,
+        colorPrefix: palette.ringSecondary,
+        lineWidth: 1.6
+      },
+      {
+        x: cx,
+        y: cy,
+        r0: 12,
+        r1: Math.min(120, Math.max(cardRect.width, cardRect.height) * 0.58),
+        age: 0,
+        delay: 0.02,
+        duration: 0.34,
+        colorPrefix: palette.ringSecondary,
+        lineWidth: 1.3
+      }
+    );
+
+    const total = meta.isCompact ? 260 : 410;
+    const maxCornerDist = Math.hypot(cardRect.width, cardRect.height) + 40;
+    const baseSwirlDir = Math.random() < 0.5 ? 1 : -1;
+
+    for (let i = 0; i < total; i++) {
+      // 采样点保留卡片边框轮廓与内部结构密度
+      const regionRoll = Math.random();
+      let x;
+      let y;
+      if (regionRoll < 0.30) {
+        // 卡片边框轮廓：产生"边缘先裂解燃烧"的视觉冲击
+        const side = Math.floor(Math.random() * 4);
+        if (side === 0) {
+          x = cardRect.left + Math.random() * cardRect.width;
+          y = cardRect.top + (Math.random() - 0.5) * 6;
+        } else if (side === 1) {
+          x = cardRect.left + Math.random() * cardRect.width;
+          y = cardRect.bottom + (Math.random() - 0.5) * 6;
+        } else if (side === 2) {
+          x = cardRect.left + (Math.random() - 0.5) * 6;
+          y = cardRect.top + Math.random() * cardRect.height;
+        } else {
+          x = cardRect.right + (Math.random() - 0.5) * 6;
+          y = cardRect.top + Math.random() * cardRect.height;
+        }
+      } else if (regionRoll < 0.56) {
+        // 卡片标题行 / 指标带 / 底栏脉冲带
+        const band = meta.isCompact ? 0.5 : pick([0.22, 0.56, 0.84]);
+        x = cardRect.left + 10 + Math.random() * Math.max(12, cardRect.width - 20);
+        y = cardRect.top + band * cardRect.height + (Math.random() - 0.5) * (meta.isCompact ? cardRect.height * 0.65 : 22);
+      } else {
+        x = cardRect.left + Math.random() * cardRect.width;
+        y = cardRect.top + Math.random() * cardRect.height;
+      }
+
+      // 从最靠近销毁涡旋的一侧向外扩散的波纹湮灭延迟
+      const distToDock = Math.hypot(x - dockCenter.x, y - dockCenter.y);
+      const waveRatio = Math.min(1, distToDock / Math.max(140, maxCornerDist));
+      const delay = waveRatio * 0.175 + Math.random() * 0.065;
+
+      const kindRoll = Math.random();
+      const kind = kindRoll < 0.52 ? 'matter' : (kindRoll < 0.84 ? 'ember' : 'shard');
+
+      // 初始速度：由中心略微炸散 + 旋涡切向角动量 + 轻盈上升热流
+      const rx = x - cx;
+      const ry = y - cy;
+      const rDist = Math.hypot(rx, ry) || 1;
+      const radialSpeed = kind === 'ember'
+        ? (55 + Math.random() * 145)
+        : (28 + Math.random() * 98);
+      const dxDock = dockCenter.x - x;
+      const dyDock = dockCenter.y - y;
+      const dDock = Math.hypot(dxDock, dyDock) || 1;
+      const swirlSpeed = (45 + Math.random() * 95) * baseSwirlDir;
+
+      const vx = (rx / rDist) * radialSpeed + (-dyDock / dDock) * swirlSpeed * 0.65 + (Math.random() - 0.5) * 44;
+      const vy = (ry / rDist) * radialSpeed * 0.72 + (dxDock / dDock) * swirlSpeed * 0.45 - (35 + Math.random() * 88);
+
+      const isShard = kind === 'shard';
+      const w = isShard ? (3.2 + Math.random() * 4.4) : 2;
+      const h = isShard ? (2.0 + Math.random() * 3.0) : 2;
+
+      pushParticle({
+        kind,
+        x,
+        y,
+        px: x,
+        py: y,
+        vx,
+        vy,
+        size: kind === 'ember' ? (1.4 + Math.random() * 2.5) : (1.7 + Math.random() * 2.8),
+        color: kind === 'ember'
+          ? pick(palette.ember)
+          : (kind === 'shard' ? pick(palette.shard) : pick(palette.matter)),
+        age: 0,
+        delay,
+        life: kind === 'ember'
+          ? (0.64 + Math.random() * 0.44)
+          : (kind === 'shard' ? (0.56 + Math.random() * 0.34) : (0.68 + Math.random() * 0.46)),
+        drag: kind === 'ember' ? 0.962 : (kind === 'shard' ? 0.952 : 0.958),
+        buoyancy: kind === 'ember' ? (96 + Math.random() * 64) : (48 + Math.random() * 48),
+        vortexX: dockCenter.x,
+        vortexY: dockCenter.y,
+        vortexStrength: kind === 'shard' ? 52 : 84,
+        swirlDir: baseSwirlDir,
+        turbAmp: kind === 'ember' ? (75 + Math.random() * 65) : (52 + Math.random() * 46),
+        turbPhase: Math.random() * Math.PI * 2,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 11,
+        w,
+        h,
+        dark: palette.dark
+      });
+    }
+
+    ensureRunning();
+  }
+
+  function tick(now) {
+    const dt = Math.min(0.04, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+
+    if (!ctx || !canvas) {
+      rafId = 0;
+      return;
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    // 1. 绘制能量波纹
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const s = shockwaves[i];
+      s.age += dt;
+      const tRaw = s.age - s.delay;
+      if (tRaw < 0) continue;
+      const t = tRaw / s.duration;
+      if (t >= 1) {
+        shockwaves.splice(i, 1);
+        continue;
+      }
+      const ease = 1 - Math.pow(1 - t, 3);
+      const r = s.r0 + (s.r1 - s.r0) * ease;
+      const alpha = Math.pow(1 - t, 1.7) * 0.62;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = `${s.colorPrefix}${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.6, s.lineWidth * (1 - t * 0.55));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. 更新并绘制粒子（灰烬、微碎片、余烬火花）
+    const timeSec = now * 0.001;
+    const dragPow = dt * 60;
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.age += dt;
+      const activeAge = p.age - p.delay;
+      if (activeAge < 0) continue;
+      const progress = activeAge / p.life;
+      if (progress >= 1) {
+        particles.splice(i, 1);
+        continue;
+      }
+
+      p.px = p.x;
+      p.py = p.y;
+
+      // 早期微旋涡牵引，随后热流漂浮 + 类卷曲噪声扰动消散
+      if (p.vortexStrength > 0 && progress < 0.34) {
+        const vxTo = p.vortexX - p.x;
+        const vyTo = p.vortexY - p.y;
+        const dist = Math.hypot(vxTo, vyTo) + 18;
+        const factor = (1 - progress / 0.34) * p.vortexStrength * dt;
+        p.vx += (vxTo / dist) * factor * 0.55 + (-vyTo / dist) * factor * 0.85 * p.swirlDir;
+        p.vy += (vyTo / dist) * factor * 0.55 + (vxTo / dist) * factor * 0.85 * p.swirlDir;
+      }
+
+      const curlX = Math.sin(p.y * 0.017 + timeSec * 2.6 + p.turbPhase);
+      const curlY = Math.cos(p.x * 0.017 - timeSec * 2.2 + p.turbPhase);
+      p.vx += curlX * p.turbAmp * dt;
+      p.vy += (curlY * p.turbAmp * 0.7 - p.buoyancy) * dt;
+
+      const damp = Math.pow(p.drag, dragPow);
+      p.vx *= damp;
+      p.vy *= damp;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vRot * dt;
+
+      // 平滑淡入与尾部立方衰减
+      const fadeIn = Math.min(1, progress / 0.09);
+      const fadeOut = Math.pow(1 - progress, 1.78);
+      const alpha = fadeIn * fadeOut;
+      if (alpha <= 0.004) continue;
+
+      const scale = Math.max(0.15, 1 - progress * 0.68);
+
+      if (p.kind === 'ember') {
+        ctx.save();
+        if (p.dark) ctx.globalCompositeOperation = 'lighter';
+
+        // 短尾迹火花线
+        const speed = Math.hypot(p.x - p.px, p.y - p.py);
+        if (speed > 1.2) {
+          ctx.beginPath();
+          ctx.moveTo(p.px, p.py);
+          ctx.lineTo(p.x, p.y);
+          ctx.strokeStyle = p.color;
+          ctx.globalAlpha = alpha * (p.dark ? 0.55 : 0.45);
+          ctx.lineWidth = Math.max(0.8, p.size * scale * 0.78);
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+
+        // 外光晕
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * scale * 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = alpha * (p.dark ? 0.30 : 0.22);
+        ctx.fill();
+
+        // 炽热核心点
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.75, p.size * scale * 0.85), 0, Math.PI * 2);
+        ctx.fillStyle = p.dark ? '#FFF1D6' : p.color;
+        ctx.globalAlpha = Math.min(1, alpha * 0.96);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.kind === 'shard') {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = alpha * (p.dark ? 0.88 : 0.82);
+        ctx.fillStyle = p.color;
+        const sw = p.w * scale;
+        const sh = p.h * scale;
+        ctx.fillRect(-sw / 2, -sh / 2, sw, sh);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.65, p.size * scale), 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = alpha * (p.dark ? 0.82 : 0.78);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    if (particles.length > 0 || shockwaves.length > 0) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+      canvas.classList.remove('is-active');
+    }
+  }
+
+  return {
+    spawnShedEmbers,
+    triggerAnnihilationBurst
+  };
+})();
+
+// 延迟域名权限清理（撤销窗口结束后或关闭页面时自动执行）
+function finalizePendingDeletePermission() {
+  if (!pendingUndoDelete || !pendingUndoDelete.site) return;
+  const target = pendingUndoDelete.site;
+  pendingUndoDelete = null;
+  chrome.runtime.sendMessage({
+    type: 'REVOKE_DELETED_SITE_PERMISSION',
+    site: { id: target.id, name: target.name, domain: target.domain }
+  }).catch(() => {});
+}
+
+window.addEventListener('pagehide', finalizePendingDeletePermission);
+
+async function executeOverviewCardDelete(siteId, siteName, fallbackDomain = '', slotCardEl = null) {
+  finalizePendingDeletePermission();
+  const resp = await chrome.runtime.sendMessage({
+    type: 'DELETE_SITE',
+    siteId,
+    revokePermission: false,
+    includeUndoSnapshot: true
+  });
+  if (!resp || !resp.ok) {
+    if (slotCardEl) slotCardEl.classList.remove('is-annihilated-slot');
+    setToast(`删除「${siteName}」失败，请重试`, 'err');
+    await loadAll(false);
     return;
   }
-  isDraggingCard = true;
-  draggedCardEl = card;
-  resetCardTilt(activeTiltCard);
-  resetCardTilt(card);
-  const tip = $('sparkTooltip');
-  if (tip) tip.classList.remove('show');
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', card.dataset.siteId || '');
+
+  if (editingSiteId === siteId) {
+    editingSiteId = null;
+    isNewDraftSite = false;
+    siteFormDirty = false;
   }
-  requestAnimationFrame(() => {
-    if (draggedCardEl) draggedCardEl.classList.add('is-dragging');
-  });
-});
 
-$('overviewGrid').addEventListener('dragover', (e) => {
-  if (!isDraggingCard || !draggedCardEl) return;
-  e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  await loadAll(false);
+  if (resp.sites && resp.sites.length > 0 && !editingSiteId) {
+    populateSiteForm(resp.sites[0], false);
+    renderSiteSidebar(resp.sites, false);
+  }
 
-  const target = e.target.closest('.site-bento-card[data-site-id]');
-  if (!target || target === draggedCardEl) return;
-  if (target.classList.contains('is-compact') !== draggedCardEl.classList.contains('is-compact')) return;
+  const snapshot = resp.deletedSnapshot || null;
+  const deletedSiteInfo = (snapshot && snapshot.site) || { id: siteId, name: siteName, domain: fallbackDomain };
 
-  const now = Date.now();
-  if (now - lastCardSwapAt < 90) return;
+  if (snapshot) {
+    pendingUndoDelete = { site: deletedSiteInfo, snapshot };
+  }
+
+  // 等销毁坞收起后再平滑弹出底部撤销条，避免重叠
+  setTimeout(() => {
+    if (isDraggingCard) return;
+    if (snapshot) {
+      setToast(`已移除「${siteName}」`, 'ok', {
+        duration: 5500,
+        actionLabel: '撤销',
+        onAction: async () => {
+          const restoreSnap = snapshot;
+          if (pendingUndoDelete && pendingUndoDelete.site && pendingUndoDelete.site.id === siteId) {
+            pendingUndoDelete = null;
+          }
+          recentlyRestoredSiteId = siteId;
+          const restoreResp = await chrome.runtime.sendMessage({
+            type: 'RESTORE_SITE',
+            snapshot: restoreSnap
+          });
+          if (restoreResp && restoreResp.ok) {
+            await loadAll(false);
+            setToast(`已恢复网站「${siteName}」`, 'ok');
+          } else {
+            recentlyRestoredSiteId = null;
+            setToast(`恢复「${siteName}」失败`, 'err');
+          }
+        },
+        onExpire: () => {
+          if (pendingUndoDelete && pendingUndoDelete.site && pendingUndoDelete.site.id === siteId) {
+            finalizePendingDeletePermission();
+          }
+        }
+      });
+    } else {
+      setToast(`已移除「${siteName}」`, 'ok');
+    }
+  }, 280);
+}
+
+// 概览页 Pointer 拖拽控制器（长按或拖动立即抬起，支持 FLIP 排序与磁吸销毁）
+const cardDrag = {
+  phase: 'idle', // 'idle' | 'priming' | 'dragging'
+  pointerId: -1,
+  cardEl: null,
+  siteId: '',
+  siteName: '',
+  siteDomain: '',
+  cardStateClass: '',
+  isCompact: false,
+  floatingEl: null,
+  startX: 0,
+  startY: 0,
+  pointerX: 0,
+  pointerY: 0,
+  lastX: 0,
+  offsetX: 0,
+  offsetY: 0,
+  cardWidth: 0,
+  cardHeight: 0,
+  smoothX: 0,
+  smoothY: 0,
+  tiltDeg: 0,
+  currentScale: 1,
+  holdTimer: 0,
+  rafId: 0,
+  dockClearTimer: 0,
+  initialOrderIds: [],
+  overTrash: false,
+  lastSwapAt: 0,
+  lastEmberAt: 0
+};
+
+function getDockGeometry() {
+  const dock = $('dragDeleteDock');
+  if (!dock) return null;
+  const inner = dock.querySelector('.dock-inner') || dock;
+  const rect = inner.getBoundingClientRect();
+  // 以底部居中静止位置估算，避免磁吸偏移引发抖动
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight - 24 - rect.height / 2;
+  return {
+    dock,
+    rect,
+    cx,
+    cy,
+    halfW: Math.max(134, rect.width / 2),
+    halfH: Math.max(32, rect.height / 2)
+  };
+}
+
+function resetDockVisual() {
+  const dock = $('dragDeleteDock');
+  if (!dock) return;
+  if (cardDrag.dockClearTimer) {
+    clearTimeout(cardDrag.dockClearTimer);
+    cardDrag.dockClearTimer = 0;
+  }
+  dock.classList.remove('is-visible', 'is-near', 'is-armed', 'is-absorbing');
+  dock.style.removeProperty('--dock-mag-x');
+  dock.style.removeProperty('--dock-mag-y');
+  dock.style.removeProperty('--dock-scale');
+  dock.style.removeProperty('--lid-open');
+  dock.setAttribute('aria-hidden', 'true');
+}
+
+function updateTrashDockState(now) {
+  const geo = getDockGeometry();
+  if (!geo) return;
+  const { dock, cx, cy, halfW, halfH } = geo;
+  const dx = cardDrag.pointerX - cx;
+  const dy = cardDrag.pointerY - cy;
+  const dist = Math.hypot(dx, dy);
+
+  const hitX = halfW + 28;
+  const hitY = halfH + 26;
+  const isOver = Math.abs(dx) <= hitX && Math.abs(dy) <= hitY;
+  const proximity = Math.max(0, Math.min(1, 1 - (dist - 64) / 215));
+
+  cardDrag.overTrash = isOver;
+  dock.classList.toggle('is-near', !isOver && proximity > 0.22);
+  dock.classList.toggle('is-armed', isOver);
+
+  // 垃圾桶盖随距离平滑抬起，进入销毁区时完全张开
+  const lidOpen = isOver ? 1 : (proximity * 0.68);
+  dock.style.setProperty('--lid-open', lidOpen.toFixed(3));
+
+  // 轻微磁吸牵引，带来物理吸附手感
+  const magFactor = isOver ? 0.08 : (proximity * 0.055);
+  const magX = Math.max(-10, Math.min(10, dx * magFactor));
+  const magY = Math.max(-6, Math.min(5, dy * magFactor));
+  dock.style.setProperty('--dock-mag-x', `${magX.toFixed(1)}px`);
+  dock.style.setProperty('--dock-mag-y', `${magY.toFixed(1)}px`);
+  dock.style.setProperty('--dock-scale', (isOver ? 1.07 : (1 + proximity * 0.032)).toFixed(3));
+
+  const titleEl = $('dragDeleteTitle');
+  const subEl = $('dragDeleteSub');
+  if (titleEl && subEl) {
+    if (isOver) {
+      titleEl.textContent = `松手立即湮灭「${cardDrag.siteName}」`;
+      subEl.textContent = '释放后粒子消散并移除 · 5 秒内可撤销';
+    } else {
+      titleEl.textContent = '拖至此区域销毁网站';
+      subEl.textContent = '松手后粒子消散移除 · 5 秒内可撤销';
+    }
+  }
+
+  if (cardDrag.floatingEl) {
+    cardDrag.floatingEl.classList.toggle('is-over-trash', isOver);
+  }
+  if (cardDrag.cardEl) {
+    cardDrag.cardEl.classList.toggle('is-deleting-preview', isOver);
+  }
+
+  // 进入销毁区后立即持续剥离边缘微余烬，预览“事件视界”消散感
+  if (isOver && cardDrag.floatingEl && now - cardDrag.lastEmberAt >= 48) {
+    cardDrag.lastEmberAt = now;
+    const fRect = cardDrag.floatingEl.getBoundingClientRect();
+    AnnihilationFX.spawnShedEmbers(fRect, { x: cx, y: cy }, cardDrag.cardStateClass);
+  }
+}
+
+function trySwapCardInGrid(now) {
+  if (cardDrag.overTrash || !cardDrag.cardEl) return;
+  if (now - cardDrag.lastSwapAt < 95) return;
 
   const grid = $('overviewGrid');
-  const cards = Array.from(grid.querySelectorAll('.site-bento-card[data-site-id]'));
-  const dragIdx = cards.indexOf(draggedCardEl);
-  const targetIdx = cards.indexOf(target);
-  if (dragIdx < 0 || targetIdx < 0) return;
+  if (!grid) return;
+  const siblings = Array.from(grid.querySelectorAll('.site-bento-card[data-site-id]'));
+  const dragIdx = siblings.indexOf(cardDrag.cardEl);
+  if (dragIdx < 0) return;
 
-  lastCardSwapAt = now;
-  if (dragIdx < targetIdx) {
-    target.after(draggedCardEl);
-  } else {
-    target.before(draggedCardEl);
+  let target = null;
+  for (const el of siblings) {
+    if (el === cardDrag.cardEl) continue;
+    if (el.classList.contains('is-compact') !== cardDrag.isCompact) continue;
+    const r = el.getBoundingClientRect();
+    if (
+      cardDrag.pointerX >= r.left &&
+      cardDrag.pointerX <= r.right &&
+      cardDrag.pointerY >= r.top &&
+      cardDrag.pointerY <= r.bottom
+    ) {
+      target = el;
+      break;
+    }
   }
-});
+  if (!target) return;
 
-$('overviewGrid').addEventListener('drop', (e) => {
-  if (isDraggingCard) e.preventDefault();
-});
+  const targetIdx = siblings.indexOf(target);
+  if (targetIdx < 0 || targetIdx === dragIdx) return;
 
-$('overviewGrid').addEventListener('dragend', async () => {
-  if (!isDraggingCard || !draggedCardEl) return;
-  draggedCardEl.classList.remove('is-dragging');
-  // 只回填被拖动组的原始位置，另一组的索引保持不变。
-  const compact = draggedCardEl.classList.contains('is-compact');
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const beforeRects = new Map();
+  if (!reduceMotion) {
+    for (const el of siblings) {
+      if (el !== cardDrag.cardEl) beforeRects.set(el, el.getBoundingClientRect());
+    }
+  }
+
+  cardDrag.lastSwapAt = now;
+  if (dragIdx < targetIdx) {
+    target.after(cardDrag.cardEl);
+  } else {
+    target.before(cardDrag.cardEl);
+  }
+
+  if (!reduceMotion) {
+    for (const [el, from] of beforeRects) {
+      const to = el.getBoundingClientRect();
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      el.animate(
+        [
+          { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' }
+        ],
+        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+    }
+  }
+}
+
+function dragRafLoop(now) {
+  if (cardDrag.phase !== 'dragging' || !cardDrag.floatingEl) {
+    cardDrag.rafId = 0;
+    return;
+  }
+
+  // 长列表边缘轻柔自动滚动（仅在未悬停销毁区时向上/向下微滚）
+  if (!cardDrag.overTrash) {
+    const topEdge = 68;
+    const bottomEdge = window.innerHeight - 132;
+    if (cardDrag.pointerY < topEdge && window.scrollY > 0) {
+      const speed = Math.max(2, ((topEdge - cardDrag.pointerY) / topEdge) * 11);
+      window.scrollBy(0, -speed);
+    } else if (cardDrag.pointerY > bottomEdge && cardDrag.pointerY < window.innerHeight - 92) {
+      const speed = Math.max(2, ((cardDrag.pointerY - bottomEdge) / 40) * 7);
+      window.scrollBy(0, speed);
+    }
+  }
+
+  updateTrashDockState(now);
+  trySwapCardInGrid(now);
+
+  // 目标位置：进入销毁区时卡片自动缩小并悬浮于销毁坞正上方，避免遮挡垃圾桶与提示文案
+  const targetScale = cardDrag.overTrash ? (cardDrag.isCompact ? 0.68 : 0.56) : 1.02;
+  cardDrag.currentScale += (targetScale - cardDrag.currentScale) * 0.24;
+
+  let targetX = cardDrag.pointerX - cardDrag.offsetX;
+  let targetY = cardDrag.pointerY - cardDrag.offsetY;
+  if (cardDrag.overTrash) {
+    const geo = getDockGeometry();
+    const dockTop = geo ? (geo.cy - geo.halfH) : (window.innerHeight - 90);
+    const visualHalfH = (cardDrag.cardHeight * targetScale) / 2;
+    targetX = (geo ? geo.cx : cardDrag.pointerX) + (cardDrag.pointerX - (geo ? geo.cx : cardDrag.pointerX)) * 0.22 - cardDrag.cardWidth / 2;
+    targetY = dockTop - visualHalfH - 16 - cardDrag.cardHeight / 2;
+  }
+
+  cardDrag.smoothX += (targetX - cardDrag.smoothX) * 0.34;
+  cardDrag.smoothY += (targetY - cardDrag.smoothY) * 0.34;
+
+  const vx = cardDrag.pointerX - cardDrag.lastX;
+  cardDrag.lastX = cardDrag.pointerX;
+  const desiredTilt = cardDrag.overTrash
+    ? Math.max(-3.5, Math.min(3.5, vx * 0.14))
+    : Math.max(-5.2, Math.min(5.2, vx * 0.26));
+  cardDrag.tiltDeg += (desiredTilt - cardDrag.tiltDeg) * 0.22;
+
+  cardDrag.floatingEl.style.transform =
+    `translate3d(${cardDrag.smoothX.toFixed(1)}px, ${cardDrag.smoothY.toFixed(1)}px, 0) scale(${cardDrag.currentScale.toFixed(3)}) rotate(${cardDrag.tiltDeg.toFixed(2)}deg)`;
+
+  cardDrag.rafId = requestAnimationFrame(dragRafLoop);
+}
+
+function startCardDrag() {
+  if (cardDrag.phase !== 'priming' || !cardDrag.cardEl) return;
+  if (cardDrag.holdTimer) {
+    clearTimeout(cardDrag.holdTimer);
+    cardDrag.holdTimer = 0;
+  }
+
+  const card = cardDrag.cardEl;
+  card.classList.remove('is-press-primed');
+  cardDrag.phase = 'dragging';
+  isDraggingCard = true;
+  draggedCardEl = card;
+  document.body.classList.add('is-card-dragging');
+
+  // 清除 3D 倾斜、脉搏提示与选中文本
+  clearPulseWave();
+  if (tiltRafId) {
+    cancelAnimationFrame(tiltRafId);
+    tiltRafId = 0;
+  }
+  pendingTiltEvent = null;
+  resetCardTilt(activeTiltCard);
+  resetCardTilt(card);
+  try {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount) sel.removeAllRanges();
+  } catch { /* ignore */ }
+
+  // 避免旧提示与底部销毁坞重叠
+  flushToastExpire();
+  clearToastVisual();
+
+  const rect = card.getBoundingClientRect();
+  cardDrag.cardWidth = rect.width;
+  cardDrag.cardHeight = rect.height;
+  cardDrag.offsetX = Math.max(12, Math.min(rect.width - 12, cardDrag.startX - rect.left));
+  cardDrag.offsetY = Math.max(10, Math.min(rect.height - 10, cardDrag.startY - rect.top));
+  cardDrag.smoothX = rect.left;
+  cardDrag.smoothY = rect.top;
+  cardDrag.lastX = cardDrag.pointerX;
+  cardDrag.tiltDeg = 0;
+  cardDrag.currentScale = 1;
+  cardDrag.overTrash = false;
+  cardDrag.lastSwapAt = 0;
+  cardDrag.lastEmberAt = 0;
+
+  const grid = $('overviewGrid');
+  cardDrag.initialOrderIds = grid
+    ? Array.from(grid.querySelectorAll('.site-bento-card[data-site-id]')).map((el) => el.dataset.siteId)
+    : [];
+
+  // 克隆一张与原卡视觉 100% 一致的悬浮卡
+  const clone = card.cloneNode(true);
+  clone.removeAttribute('id');
+  clone.classList.remove('is-tilting', 'is-press-primed', 'is-restoring', 'is-dragging', 'is-drag-placeholder');
+  clone.classList.add('drag-floating-card');
+  clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  clone.style.width = `${rect.width}px`;
+  clone.style.height = `${rect.height}px`;
+  clone.style.transform = `translate3d(${rect.left.toFixed(1)}px, ${rect.top.toFixed(1)}px, 0) scale(1.02)`;
+  document.body.appendChild(clone);
+  cardDrag.floatingEl = clone;
+
+  card.classList.add('is-drag-placeholder');
+
+  // 升起底部磁吸销毁坞
+  const dock = $('dragDeleteDock');
+  if (dock) {
+    if (cardDrag.dockClearTimer) {
+      clearTimeout(cardDrag.dockClearTimer);
+      cardDrag.dockClearTimer = 0;
+    }
+    dock.classList.remove('is-absorbing', 'is-near', 'is-armed');
+    dock.classList.add('is-visible');
+    dock.setAttribute('aria-hidden', 'false');
+    const titleEl = $('dragDeleteTitle');
+    const subEl = $('dragDeleteSub');
+    if (titleEl) titleEl.textContent = '拖至此区域销毁网站';
+    if (subEl) subEl.textContent = '松手后粒子消散移除 · 5 秒内可撤销';
+  }
+
+  cardDrag.rafId = requestAnimationFrame(dragRafLoop);
+}
+
+function detachCardDragWindowListeners() {
+  window.removeEventListener('pointermove', onCardDragPointerMove);
+  window.removeEventListener('pointerup', onCardDragPointerUp);
+  window.removeEventListener('pointercancel', onCardDragPointerCancel);
+  window.removeEventListener('blur', onCardDragWindowBlur);
+}
+
+async function finishCardDrag(cancelled = false) {
+  detachCardDragWindowListeners();
+
+  if (cardDrag.holdTimer) {
+    clearTimeout(cardDrag.holdTimer);
+    cardDrag.holdTimer = 0;
+  }
+  if (cardDrag.rafId) {
+    cancelAnimationFrame(cardDrag.rafId);
+    cardDrag.rafId = 0;
+  }
+
+  if (cardDrag.phase === 'priming') {
+    if (cardDrag.cardEl) cardDrag.cardEl.classList.remove('is-press-primed');
+    cardDrag.phase = 'idle';
+    cardDrag.cardEl = null;
+    cardDrag.pointerId = -1;
+    return;
+  }
+
+  if (cardDrag.phase !== 'dragging') return;
+
+  const card = cardDrag.cardEl;
+  const floating = cardDrag.floatingEl;
+  const shouldDelete = !cancelled && cardDrag.overTrash;
+  const siteId = cardDrag.siteId;
+  const siteName = cardDrag.siteName;
+  const siteDomain = cardDrag.siteDomain;
+  const cardStateClass = cardDrag.cardStateClass;
+  const isCompact = cardDrag.isCompact;
+  const initialOrderIds = cardDrag.initialOrderIds.slice();
+
+  cardDrag.phase = 'idle';
+  cardDrag.pointerId = -1;
+  cardDrag.cardEl = null;
+  cardDrag.floatingEl = null;
+  cardDrag.overTrash = false;
+  document.body.classList.remove('is-card-dragging');
+
+  if (shouldDelete && floating && card) {
+    const floatRect = floating.getBoundingClientRect();
+    const geo = getDockGeometry();
+    const dockCenter = geo
+      ? { x: geo.cx, y: geo.cy }
+      : { x: window.innerWidth / 2, y: window.innerHeight - 54 };
+
+    // 1. 触发全屏 Canvas 多层粒子湮灭消散特效
+    AnnihilationFX.triggerAnnihilationBurst(floatRect, dockCenter, {
+      stateClass: cardStateClass,
+      isCompact
+    });
+
+    // 2. 悬浮卡片同步模糊坍缩消融
+    floating.classList.add('is-annihilating');
+    floating.style.transform =
+      `translate3d(${(dockCenter.x - cardDrag.cardWidth / 2).toFixed(1)}px, ${(dockCenter.y - cardDrag.cardHeight / 2).toFixed(1)}px, 0) scale(0.32) rotate(${(cardDrag.tiltDeg * 1.4).toFixed(1)}deg)`;
+    setTimeout(() => {
+      if (floating.parentNode) floating.remove();
+    }, 220);
+
+    // 3. 销毁坞执行闭盖吞噬脉冲后优雅收起
+    const dock = $('dragDeleteDock');
+    if (dock) {
+      const titleEl = $('dragDeleteTitle');
+      const subEl = $('dragDeleteSub');
+      if (titleEl) titleEl.textContent = `已湮灭「${siteName}」`;
+      if (subEl) subEl.textContent = '正在消散移除…';
+      dock.classList.remove('is-near');
+      dock.classList.add('is-absorbing');
+      cardDrag.dockClearTimer = setTimeout(() => {
+        resetDockVisual();
+      }, 460);
+    }
+
+    card.classList.remove('is-drag-placeholder', 'is-deleting-preview');
+    card.classList.add('is-annihilated-slot');
+    isDraggingCard = false;
+    draggedCardEl = null;
+    dragBlockedByControl = false;
+
+    await executeOverviewCardDelete(siteId, siteName, siteDomain, card);
+    return;
+  }
+
+  // 非删除路径（排序落位或取消拖拽）
+  resetDockVisual();
+
+  if (cancelled && initialOrderIds.length > 0) {
+    const grid = $('overviewGrid');
+    if (grid) {
+      const byId = new Map(Array.from(grid.querySelectorAll('.site-bento-card[data-site-id]')).map((el) => [el.dataset.siteId, el]));
+      const orderedEls = initialOrderIds.map((id) => byId.get(id)).filter(Boolean);
+      if (orderedEls.length === byId.size) {
+        grid.replaceChildren(...orderedEls);
+      }
+    }
+  }
+
+  if (floating && card && card.isConnected) {
+    const targetRect = card.getBoundingClientRect();
+    floating.classList.remove('is-over-trash');
+    floating.style.transition = 'transform 0.21s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.21s ease, box-shadow 0.21s ease';
+    floating.style.transform = `translate3d(${targetRect.left.toFixed(1)}px, ${targetRect.top.toFixed(1)}px, 0) scale(1) rotate(0deg)`;
+    floating.style.opacity = '0.96';
+    setTimeout(() => {
+      if (floating.parentNode) floating.remove();
+      if (card) card.classList.remove('is-drag-placeholder', 'is-deleting-preview');
+    }, 215);
+  } else {
+    if (floating && floating.parentNode) floating.remove();
+    if (card) card.classList.remove('is-drag-placeholder', 'is-deleting-preview');
+  }
+
   const groupIds = Array.from($('overviewGrid').children)
-    .filter(el => el.classList.contains('is-compact') === compact)
-    .map(el => el.dataset.siteId);
+    .filter((el) => el.dataset && el.dataset.siteId && el.classList.contains('is-compact') === isCompact)
+    .map((el) => el.dataset.siteId);
   const group = new Set(groupIds);
   let index = 0;
+
   isDraggingCard = false;
   draggedCardEl = null;
   dragBlockedByControl = false;
 
-  const prevIds = (currentData && currentData.sites ? currentData.sites : []).map((s) => s.id);
-  const orderedIds = prevIds.map(id => group.has(id) ? groupIds[index++] : id);
-  const changed = orderedIds.some((id, i) => id !== prevIds[i]);
-  if (changed) {
-    await chrome.runtime.sendMessage({ type: 'REORDER_SITES_ORDER', orderedIds });
-    setToast('已更新站点排序（设置页与弹窗已同步）', 'ok');
+  if (!cancelled) {
+    const prevIds = (currentData && currentData.sites ? currentData.sites : []).map((s) => s.id);
+    const orderedIds = prevIds.map((id) => (group.has(id) ? groupIds[index++] : id));
+    const changed = orderedIds.some((id, i) => id !== prevIds[i]);
+    if (changed) {
+      await chrome.runtime.sendMessage({ type: 'REORDER_SITES_ORDER', orderedIds });
+      setToast('已更新站点排序（设置页与弹窗已同步）', 'ok');
+    }
+    setTimeout(() => {
+      if (!isDraggingCard) loadAll(false);
+    }, 230);
   }
-  await loadAll(false);
+}
+
+function cancelActiveCardDrag() {
+  if (cardDrag.phase !== 'idle') {
+    finishCardDrag(true);
+  }
+}
+
+function onCardDragPointerMove(e) {
+  if (e.pointerId !== cardDrag.pointerId) return;
+  cardDrag.pointerX = e.clientX;
+  cardDrag.pointerY = e.clientY;
+
+  if (cardDrag.phase === 'priming') {
+    const moved = Math.hypot(e.clientX - cardDrag.startX, e.clientY - cardDrag.startY);
+    if (moved >= 6) {
+      startCardDrag();
+    }
+    return;
+  }
+
+  if (cardDrag.phase === 'dragging' && e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+    finishCardDrag(false);
+  }
+}
+
+function onCardDragPointerUp(e) {
+  if (e.pointerId !== cardDrag.pointerId) return;
+  cardDrag.pointerX = e.clientX;
+  cardDrag.pointerY = e.clientY;
+  if (cardDrag.phase === 'dragging') {
+    updateTrashDockState(performance.now());
+  }
+  finishCardDrag(false);
+}
+
+function onCardDragPointerCancel(e) {
+  if (e.pointerId !== cardDrag.pointerId) return;
+  finishCardDrag(true);
+}
+
+function onCardDragWindowBlur() {
+  cancelActiveCardDrag();
+}
+
+$('overviewGrid').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || isAnyModalOpen()) return;
+  if (cardDrag.phase !== 'idle') return;
+  if (e.target.closest('button, input, label.ios-switch, .action-capsule, .soft-tag-btn, a')) return;
+
+  const card = e.target.closest('.site-bento-card[data-site-id]');
+  if (!card) return;
+
+  const siteId = card.dataset.siteId || '';
+  const siteObj = currentData && Array.isArray(currentData.sites)
+    ? currentData.sites.find((s) => s.id === siteId)
+    : null;
+  const fallbackNameEl = card.querySelector('.site-bento-name, .compact-name');
+  const siteName = (siteObj && siteObj.name) || (fallbackNameEl ? fallbackNameEl.textContent.trim() : '该网站');
+  const stateClass = Array.from(card.classList).find((c) => c.startsWith('state-')) || 'state-active';
+
+  cardDrag.phase = 'priming';
+  cardDrag.pointerId = e.pointerId;
+  cardDrag.cardEl = card;
+  cardDrag.siteId = siteId;
+  cardDrag.siteName = siteName;
+  cardDrag.siteDomain = (siteObj && siteObj.domain) || '';
+  cardDrag.cardStateClass = stateClass;
+  cardDrag.isCompact = card.classList.contains('is-compact');
+  cardDrag.startX = e.clientX;
+  cardDrag.startY = e.clientY;
+  cardDrag.pointerX = e.clientX;
+  cardDrag.pointerY = e.clientY;
+
+  card.classList.add('is-press-primed');
+  cardDrag.holdTimer = setTimeout(() => {
+    if (cardDrag.phase === 'priming') {
+      startCardDrag();
+    }
+  }, 185);
+
+  window.addEventListener('pointermove', onCardDragPointerMove);
+  window.addEventListener('pointerup', onCardDragPointerUp);
+  window.addEventListener('pointercancel', onCardDragPointerCancel);
+  window.addEventListener('blur', onCardDragWindowBlur);
 });
 
 $('btnOverviewAddSite').addEventListener('click', () => {
@@ -3850,8 +4956,15 @@ if (delModalEl) {
   });
 }
 
-// #17 键盘快捷键：弹窗打开时屏蔽全部全局快捷键（向导仅允许显式按钮关闭；删除确认框支持 Esc 关闭）
+// #17 键盘快捷键：弹窗打开时屏蔽全部全局快捷键（向导仅允许显式按钮关闭；删除确认框支持 Esc 关闭；拖拽时支持 Esc 取消）
 document.addEventListener('keydown', (e) => {
+  if (isDraggingCard || cardDrag.phase !== 'idle') {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelActiveCardDrag();
+    }
+    return;
+  }
   if (isAnyModalOpen()) {
     if (e.key === 'Escape' && !isWizardOpen() && $('deleteSiteModal') && $('deleteSiteModal').classList.contains('show')) {
       e.preventDefault();
