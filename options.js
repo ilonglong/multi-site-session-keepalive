@@ -2233,9 +2233,20 @@ $('btnDeleteSite').addEventListener('click', () => {
 
 $('btnCancelDeleteModal').addEventListener('click', closeDeleteSiteModal);
 
-$('deleteSiteModal').addEventListener('click', (e) => {
-  if (e.target === $('deleteSiteModal')) closeDeleteSiteModal();
-});
+function bindModalBackdropDismiss(modalEl, onClose) {
+  if (!modalEl) return;
+  let pointerDownOnBackdrop = false;
+  modalEl.addEventListener('pointerdown', (e) => {
+    pointerDownOnBackdrop = e.target === modalEl;
+  });
+  modalEl.addEventListener('click', (e) => {
+    const shouldClose = pointerDownOnBackdrop && e.target === modalEl;
+    pointerDownOnBackdrop = false;
+    if (shouldClose) onClose();
+  });
+}
+
+bindModalBackdropDismiss($('deleteSiteModal'), closeDeleteSiteModal);
 
 $('btnConfirmDeleteModal').addEventListener('click', async () => {
   if (!pendingDeleteSite) return;
@@ -3635,11 +3646,7 @@ async function handleWizardFinish() {
 
 $('btnWizClose').addEventListener('click', () => closeAddSiteWizard(true));
 
-$('addSiteWizardModal').addEventListener('click', (e) => {
-  if (e.target === $('addSiteWizardModal')) {
-    closeAddSiteWizard(true);
-  }
-});
+bindModalBackdropDismiss($('addSiteWizardModal'), () => closeAddSiteWizard(true));
 
 $('wizBody').addEventListener('click', async (e) => {
   const modeBtn = e.target.closest('button[data-wiz-mode]');
