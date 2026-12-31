@@ -239,7 +239,7 @@
       left: 50%;
       bottom: 24px;
       transform: translateX(-50%) translateY(16px);
-      z-index: 120;
+      z-index: 155;
       display: inline-flex;
       align-items: center;
       gap: 8px;
@@ -257,6 +257,7 @@
       visibility: hidden;
       pointer-events: none;
       max-width: min(90vw, 560px);
+      overflow: hidden;
       transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.22s ease;
     }
     .floating-toast.show {
@@ -266,8 +267,8 @@
     }
     .floating-toast.show.has-action {
       pointer-events: auto;
-      padding: 7px 9px 7px 16px;
-      gap: 10px;
+      padding: 9px 11px 12px 16px;
+      gap: 11px;
     }
     .floating-toast .toast-dot {
       width: 7px;
@@ -278,54 +279,80 @@
     .floating-toast.toast-ok .toast-dot { background: #34D399; }
     .floating-toast.toast-err .toast-dot { background: #F87171; }
     .floating-toast.toast-warn .toast-dot { background: #FBBF24; }
+    .toast-progress-track {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 3px;
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+    html[data-theme="dark"] .toast-progress-track {
+      background: rgba(28, 25, 23, 0.14);
+    }
+    .floating-toast.has-action .toast-progress-track {
+      opacity: 1;
+    }
+    .toast-progress-bar {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #F08A5D 0%, #E8B059 52%, #34D399 100%);
+      transform-origin: left center;
+      transform: scaleX(0);
+    }
+    html[data-theme="dark"] .toast-progress-bar {
+      background: linear-gradient(90deg, #C26D3A 0%, #B83B3B 45%, #1F5C4B 100%);
+    }
+    .floating-toast.show.has-action .toast-progress-bar.is-counting {
+      animation: toastUndoCountdown var(--undo-ms, 5000ms) linear forwards;
+    }
+    @keyframes toastUndoCountdown {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
     .toast-action-btn {
       position: relative;
-      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       padding: 4px 12px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.13);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.15);
       color: #FAF8F5;
       font-size: 12px;
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
       line-height: 1.35;
       cursor: pointer;
       flex-shrink: 0;
       transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
     }
     .toast-action-btn:hover {
-      background: rgba(255, 255, 255, 0.24);
-      border-color: rgba(255, 255, 255, 0.32);
+      background: rgba(255, 255, 255, 0.26);
+      border-color: rgba(255, 255, 255, 0.36);
     }
     .toast-action-btn:active {
       transform: scale(0.96);
     }
-    .toast-action-btn::after {
-      content: "";
-      position: absolute;
-      left: 0;
-      bottom: 0;
-      height: 2px;
-      width: 100%;
-      background: linear-gradient(90deg, #E08B5A, #34D399);
-      transform-origin: left center;
-      transform: scaleX(0);
-    }
-    .floating-toast.show.has-action .toast-action-btn.is-counting::after {
-      animation: toastUndoCountdown var(--undo-ms, 5500ms) linear forwards;
-    }
-    @keyframes toastUndoCountdown {
-      from { transform: scaleX(1); }
-      to { transform: scaleX(0); }
+    .toast-action-cd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.85;
     }
     html[data-theme="dark"] .toast-action-btn {
       color: #1C1917;
-      background: rgba(28, 25, 23, 0.11);
-      border-color: rgba(28, 25, 23, 0.22);
+      background: rgba(28, 25, 23, 0.12);
+      border-color: rgba(28, 25, 23, 0.24);
     }
     html[data-theme="dark"] .toast-action-btn:hover {
-      background: rgba(28, 25, 23, 0.20);
-      border-color: rgba(28, 25, 23, 0.34);
+      background: rgba(28, 25, 23, 0.22);
+      border-color: rgba(28, 25, 23, 0.36);
     }
 
     /* #9 暖沙居中胶囊式 5 页签导航 + 液态滑动白底指示器 */
@@ -4066,6 +4093,9 @@
     <span class="toast-dot"></span>
     <span id="floatingToastText"></span>
     <button id="floatingToastAction" class="toast-action-btn" type="button" hidden></button>
+    <span class="toast-progress-track" aria-hidden="true">
+      <span id="floatingToastProgress" class="toast-progress-bar"></span>
+    </span>
   </div>
 
   <!-- #8 Sparkline 延迟柱自定义悬浮提示 -->

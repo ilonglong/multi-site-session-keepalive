@@ -40,6 +40,7 @@ function fmtAgo(ts) {
 }
 
 let toastHideTimer = null;
+let toastCountdownTimer = null;
 let toastActionHandler = null;
 let toastExpireHandler = null;
 let pendingUndoDelete = null;
@@ -184,9 +185,14 @@ async function initTheme() {
 function clearToastVisual() {
   const el = $('floatingToast');
   const actionBtn = $('floatingToastAction');
+  const progressBar = $('floatingToastProgress');
   if (toastHideTimer) {
     clearTimeout(toastHideTimer);
     toastHideTimer = null;
+  }
+  if (toastCountdownTimer) {
+    clearInterval(toastCountdownTimer);
+    toastCountdownTimer = null;
   }
   toastActionHandler = null;
   if (el) {
@@ -194,8 +200,10 @@ function clearToastVisual() {
   }
   if (actionBtn) {
     actionBtn.hidden = true;
-    actionBtn.classList.remove('is-counting');
     actionBtn.textContent = '';
+  }
+  if (progressBar) {
+    progressBar.classList.remove('is-counting');
   }
 }
 
@@ -210,6 +218,7 @@ function setToast(text, kind = 'ok', options = null) {
   const el = $('floatingToast');
   const txt = $('floatingToastText');
   const actionBtn = $('floatingToastAction');
+  const progressBar = $('floatingToastProgress');
   if (!el || !txt) return;
 
   flushToastExpire();
@@ -217,7 +226,7 @@ function setToast(text, kind = 'ok', options = null) {
 
   const opts = options && typeof options === 'object' ? options : null;
   const hasAction = !!(opts && opts.actionLabel && typeof opts.onAction === 'function' && actionBtn);
-  const duration = Math.max(1200, Number(opts && opts.duration) || (hasAction ? 5500 : 3200));
+  const duration = Math.max(1200, Number(opts && opts.duration) || (hasAction ? 5000 : 3200));
 
   txt.textContent = text;
   el.className = `floating-toast toast-${kind} show${hasAction ? ' has-action' : ''}`;
@@ -225,12 +234,21 @@ function setToast(text, kind = 'ok', options = null) {
   if (hasAction) {
     toastActionHandler = opts.onAction;
     toastExpireHandler = typeof opts.onExpire === 'function' ? opts.onExpire : null;
-    actionBtn.textContent = opts.actionLabel;
-    actionBtn.style.setProperty('--undo-ms', `${duration}ms`);
+    const endAt = Date.now() + duration;
+    const renderActionLabel = () => {
+      const remSec = Math.max(1, Math.ceil((endAt - Date.now()) / 1000));
+      actionBtn.innerHTML = `<span>${escapeHtml(opts.actionLabel)}</span><span class="toast-action-cd">${remSec}s</span>`;
+    };
+    renderActionLabel();
     actionBtn.hidden = false;
-    actionBtn.classList.remove('is-counting');
-    void actionBtn.offsetWidth;
-    actionBtn.classList.add('is-counting');
+    toastCountdownTimer = setInterval(renderActionLabel, 250);
+
+    if (progressBar) {
+      progressBar.style.setProperty('--undo-ms', `${duration}ms`);
+      progressBar.classList.remove('is-counting');
+      void progressBar.offsetWidth;
+      progressBar.classList.add('is-counting');
+    }
   }
 
   toastHideTimer = setTimeout(() => {
@@ -2394,6 +2412,16 @@ function finalizePendingDeletePermission() {
   chrome.runtime.sendMessage({
     type: 'REVOKE_DELETED_SITE_PERMISSION',
     site: { id: target.id, name: target.name, domain: target.domain }
+  }).then((resp) => {
+    // 兼容未重载的旧版后台：在设置页本地安全回收未共享的域名权限
+    if (!resp && chrome.permissions && chrome.permissions.remove && currentData && Array.isArray(currentData.sites)) {
+      const stillExists = currentData.sites.some((s) => s.id === target.id);
+      if (stillExists) return;
+      const removable = getRemovableOriginPatterns(target, currentData.sites);
+      if (removable.length > 0) {
+        chrome.permissions.remove({ origins: removable }).catch(() => {});
+      }
+    }
   }).catch(() => {});
 }
 
@@ -2401,6 +2429,13 @@ window.addEventListener('pagehide', finalizePendingDeletePermission);
 
 async function executeOverviewCardDelete(siteId, siteName, fallbackDomain = '', slotCardEl = null) {
   finalizePendingDeletePermission();
+
+  // 先在前端缓存一份本地快照与排序，即使后台 Service Worker 尚未重载也能保证 5 秒撤销生效
+  const preSites = currentData && Array.isArray(currentData.sites) ? currentData.sites : [];
+  const localIdx = preSites.findIndex((s) => s.id === siteId);
+  const localSiteCopy = localIdx >= 0 ? JSON.parse(JSON.stringify(preSites[localIdx])) : null;
+  const localOrderIds = preSites.map((s) => s.id);
+
   const resp = await chrome.runtime.sendMessage({
     type: 'DELETE_SITE',
     siteId,
@@ -2426,19 +2461,19 @@ async function executeOverviewCardDelete(siteId, siteName, fallbackDomain = '', 
     renderSiteSidebar(resp.sites, false);
   }
 
-  const snapshot = resp.deletedSnapshot || null;
+  const snapshot = resp.deletedSnapshot || (localSiteCopy ? { site: localSiteCopy, index: localIdx, localFallback: true } : null);
   const deletedSiteInfo = (snapshot && snapshot.site) || { id: siteId, name: siteName, domain: fallbackDomain };
 
   if (snapshot) {
     pendingUndoDelete = { site: deletedSiteInfo, snapshot };
   }
 
-  // 等销毁坞收起后再平滑弹出底部撤销条，避免重叠
+  // 等销毁坞开始收起后立刻弹出带 5 秒倒计时条的撤销栏
   setTimeout(() => {
     if (isDraggingCard) return;
     if (snapshot) {
       setToast(`已移除「${siteName}」`, 'ok', {
-        duration: 5500,
+        duration: 5000,
         actionLabel: '撤销',
         onAction: async () => {
           const restoreSnap = snapshot;
@@ -2446,11 +2481,31 @@ async function executeOverviewCardDelete(siteId, siteName, fallbackDomain = '', 
             pendingUndoDelete = null;
           }
           recentlyRestoredSiteId = siteId;
-          const restoreResp = await chrome.runtime.sendMessage({
-            type: 'RESTORE_SITE',
-            snapshot: restoreSnap
-          });
-          if (restoreResp && restoreResp.ok) {
+          let restoredOk = false;
+          try {
+            const restoreResp = await chrome.runtime.sendMessage({
+              type: 'RESTORE_SITE',
+              snapshot: restoreSnap
+            });
+            restoredOk = !!(restoreResp && restoreResp.ok);
+          } catch {
+            restoredOk = false;
+          }
+          // 兼容旧版未重载后台：回退用 SAVE_SITE + REORDER_SITES_ORDER 恢复
+          if (!restoredOk && restoreSnap && restoreSnap.site) {
+            const saveResp = await chrome.runtime.sendMessage({
+              type: 'SAVE_SITE',
+              payload: restoreSnap.site
+            });
+            restoredOk = !!(saveResp && saveResp.ok);
+            if (restoredOk && localOrderIds.length > 1) {
+              await chrome.runtime.sendMessage({
+                type: 'REORDER_SITES_ORDER',
+                orderedIds: localOrderIds
+              }).catch(() => {});
+            }
+          }
+          if (restoredOk) {
             await loadAll(false);
             setToast(`已恢复网站「${siteName}」`, 'ok');
           } else {
@@ -2467,7 +2522,7 @@ async function executeOverviewCardDelete(siteId, siteName, fallbackDomain = '', 
     } else {
       setToast(`已移除「${siteName}」`, 'ok');
     }
-  }, 280);
+  }, 240);
 }
 
 // 概览页 Pointer 拖拽控制器（长按或拖动立即抬起，支持 FLIP 排序与磁吸销毁）
