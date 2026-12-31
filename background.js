@@ -2712,16 +2712,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: '无效的探测域名，请检查网址格式。' });
           return;
         }
-        sniffer.activeUntil = Date.now() + durationSec * 1000;
-        sniffer.targetSiteId = WIZARD_SNIFF_KEY;
-        if (msg.clearPrevious !== false || sniffer.draftDomain !== draftDomain) {
-          if (!sniffer.candidatesBySite) sniffer.candidatesBySite = {};
-          sniffer.candidatesBySite[WIZARD_SNIFF_KEY] = [];
-        }
-        sniffer.draftDomain = draftDomain;
-        await saveSniffer(sniffer);
+        const updatedSniffer = await enqueueSnifferUpdate(async () => {
+          const latest = await loadData();
+          const cur = latest.sniffer;
+          cur.activeUntil = Date.now() + durationSec * 1000;
+          cur.targetSiteId = WIZARD_SNIFF_KEY;
+          if (msg.clearPrevious !== false || cur.draftDomain !== draftDomain) {
+            if (!cur.candidatesBySite) cur.candidatesBySite = {};
+            cur.candidatesBySite[WIZARD_SNIFF_KEY] = [];
+          }
+          cur.draftDomain = draftDomain;
+          await saveSniffer(cur);
+          return cur;
+        });
         await updateBadge('SCAN', '#2563eb');
-        sendResponse({ ok: true, sniffer });
+        sendResponse({ ok: true, sniffer: updatedSniffer });
         return;
       }
 
@@ -2730,38 +2735,53 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: '请先至少添加一个保活网站后再开始探测。' });
         return;
       }
-      sniffer.activeUntil = Date.now() + durationSec * 1000;
-      sniffer.targetSiteId = targetSite.id;
-      sniffer.draftDomain = '';
-      await saveSniffer(sniffer);
+      const updatedSniffer = await enqueueSnifferUpdate(async () => {
+        const latest = await loadData();
+        const cur = latest.sniffer;
+        cur.activeUntil = Date.now() + durationSec * 1000;
+        cur.targetSiteId = targetSite.id;
+        cur.draftDomain = '';
+        await saveSniffer(cur);
+        return cur;
+      });
       appendSiteLog(state, targetSite.id, 'INFO', targetSite.domain, `已开启接口自动探测（持续 ${durationSec} 秒），请在该网站页面进行一次只读查看操作。`);
       await saveState(state);
       await updateBadge('SCAN', '#2563eb');
-      sendResponse({ ok: true, sniffer });
+      sendResponse({ ok: true, sniffer: updatedSniffer });
       return;
     }
 
     if (msg.type === 'STOP_SNIFFER') {
-      sniffer.activeUntil = 0;
-      if (msg.clearDraft) {
-        sniffer.draftDomain = '';
-        if (sniffer.candidatesBySite) delete sniffer.candidatesBySite[WIZARD_SNIFF_KEY];
-        if (sniffer.targetSiteId === WIZARD_SNIFF_KEY) {
-          sniffer.targetSiteId = sites[0] ? sites[0].id : '';
+      const updatedSniffer = await enqueueSnifferUpdate(async () => {
+        const latest = await loadData();
+        const cur = latest.sniffer;
+        cur.activeUntil = 0;
+        if (msg.clearDraft) {
+          cur.draftDomain = '';
+          if (cur.candidatesBySite) delete cur.candidatesBySite[WIZARD_SNIFF_KEY];
+          if (cur.targetSiteId === WIZARD_SNIFF_KEY) {
+            cur.targetSiteId = latest.sites[0] ? latest.sites[0].id : '';
+          }
         }
-      }
-      await saveSniffer(sniffer);
-      await syncActionUI(sites, state, sniffer, globalConfig);
-      sendResponse({ ok: true, sniffer });
+        await saveSniffer(cur);
+        return cur;
+      });
+      await syncActionUI(sites, state, updatedSniffer, globalConfig);
+      sendResponse({ ok: true, sniffer: updatedSniffer });
       return;
     }
 
     if (msg.type === 'CLEAR_SNIFFER') {
-      if (msg.siteId && sniffer.candidatesBySite) {
-        sniffer.candidatesBySite[msg.siteId] = [];
-      }
-      await saveSniffer(sniffer);
-      sendResponse({ ok: true, sniffer });
+      const updatedSniffer = await enqueueSnifferUpdate(async () => {
+        const latest = await loadData();
+        const cur = latest.sniffer;
+        if (msg.siteId && cur.candidatesBySite) {
+          cur.candidatesBySite[msg.siteId] = [];
+        }
+        await saveSniffer(cur);
+        return cur;
+      });
+      sendResponse({ ok: true, sniffer: updatedSniffer });
       return;
     }
 

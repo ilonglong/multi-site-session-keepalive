@@ -2910,15 +2910,28 @@ function getWizardSnifferRemainingSec() {
 
 function updateWizardSniffCountdownText() {
   const el = $('wizCountdownText');
+  const leadEl = $('wizListenLead');
+  const dotEl = $('wizListenDot');
   if (!el) return;
   const sec = getWizardSnifferRemainingSec();
   if (sec > 0) {
     const m = String(Math.floor(sec / 60)).padStart(2, '0');
     const s = String(sec % 60).padStart(2, '0');
+    if (leadEl) leadEl.textContent = '正在监听';
+    if (dotEl) {
+      dotEl.classList.add('wiz-pulse-dot');
+      dotEl.style.background = 'var(--terracotta)';
+      dotEl.style.animation = '';
+    }
     el.textContent = `剩余 ${m}:${s}`;
     el.style.color = 'var(--terracotta)';
   } else {
-    el.textContent = '已停止监听（可点击重新计时）';
+    if (leadEl) leadEl.textContent = '监听已停止';
+    if (dotEl) {
+      dotEl.style.background = 'var(--ink-faint)';
+      dotEl.style.animation = 'none';
+    }
+    el.textContent = '点击右侧「重新计时」可继续监听';
     el.style.color = 'var(--ink-muted)';
   }
 }
@@ -3208,8 +3221,8 @@ function renderWizard() {
     bodyEl.innerHTML = `<div class="wiz-section-gap">
       <div class="wiz-sniff-bar">
         <div style="display:flex;align-items:center;gap:8px;">
-          <span class="wiz-pulse-dot" aria-hidden="true"></span>
-          <span>正在监听 <strong style="font-family:var(--font-mono);">${escapeHtml(wizState.domain)}</strong> · <strong id="wizCountdownText" style="font-family:var(--font-mono);">准备中...</strong></span>
+          <span id="wizListenDot" class="wiz-pulse-dot" aria-hidden="true"></span>
+          <span><span id="wizListenLead">正在监听</span> <strong style="font-family:var(--font-mono);">${escapeHtml(wizState.domain)}</strong> · <strong id="wizCountdownText" style="font-family:var(--font-mono);">准备中...</strong></span>
         </div>
         <div class="btn-row">
           <button type="button" class="sm" data-wiz-action="focus-tab">切回该网页 ↗</button>
@@ -3453,15 +3466,20 @@ async function handleWizardStep1Next() {
     draftDomain: domain,
     durationSec: 120,
     clearPrevious: true
-  });
-  if (resp && !resp.ok && resp.error) {
-    setToast(resp.error, 'err');
+  }).catch(() => null);
+  if (!resp || !resp.ok) {
+    setToast((resp && resp.error) || '启动探测失败，请重试', 'err');
     return;
   }
+  if (!resp.sniffer || resp.sniffer.targetSiteId !== WIZARD_SNIFF_KEY) {
+    setToast('后台服务尚未重载到最新版本，请到扩展管理页（edge://extensions）点击「常在线」的刷新按钮后再试', 'err');
+    return;
+  }
+  if (currentData) currentData.sniffer = resp.sniffer;
   wizState.draftSniffStarted = true;
   wizState.step = 2;
-  await loadAll(false);
   renderWizard();
+  loadAll(false);
   setToast(`已获得 ${domain} 授权，已自动开启 2 分钟只读探测`, 'ok');
 }
 
@@ -3633,16 +3651,25 @@ $('wizBody').addEventListener('click', async (e) => {
   if (act === 'focus-tab') {
     await focusWizardTargetTab();
   } else if (act === 'restart-sniff') {
-    await chrome.runtime.sendMessage({
+    const resp = await chrome.runtime.sendMessage({
       type: 'START_SNIFFER',
       draftDomain: wizState.domain,
       durationSec: 120,
       clearPrevious: false
-    });
+    }).catch(() => null);
+    if (!resp || !resp.ok) {
+      setToast((resp && resp.error) || '重新开始探测失败，请重试', 'err');
+      return;
+    }
+    if (!resp.sniffer || resp.sniffer.targetSiteId !== WIZARD_SNIFF_KEY) {
+      setToast('后台服务尚未重载到最新版本，请到扩展管理页（edge://extensions）点击「常在线」的刷新按钮后再试', 'err');
+      return;
+    }
+    if (currentData) currentData.sniffer = resp.sniffer;
     wizState.draftSniffStarted = true;
-    await loadAll(false);
     updateWizardSniffCountdownText();
     startWizardCountdown();
+    loadAll(false);
     setToast('已重新开始 2 分钟只读探测', 'ok');
   } else if (act === 'toggle-risky') {
     wizState.showRisky = !wizState.showRisky;
