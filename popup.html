@@ -357,10 +357,11 @@
     .dot-err { background: var(--brick); }
     .dot-idle { background: var(--ink-faint); }
 
-    /* 选中站点 16 次脉搏条（低饱和静默 + 悬停聚光波浪渐显 + 底部基线对齐） */
+    /* 选中站点近 10 次细短柱状脉搏条（低饱和静默 + 悬停聚光波浪渐显 + 底部基线对齐） */
     .popup-pulse-card {
       display: flex;
       align-items: flex-end;
+      justify-content: flex-start;
       gap: 10px;
       padding: 6px 10px 7px;
       margin-bottom: 7px;
@@ -379,20 +380,20 @@
       flex-shrink: 0;
     }
     .popup-pulse-bars {
-      flex: 1;
-      display: grid;
-      grid-template-columns: repeat(16, 1fr);
+      display: inline-flex;
+      align-items: flex-end;
       gap: 4px;
-      height: 18px;
-      align-items: end;
+      height: 16px;
       cursor: pointer;
     }
     .pbar {
-      height: var(--bar-h, 28%);
+      width: 4px;
+      flex-shrink: 0;
+      height: var(--bar-h, 24%);
       min-height: 4px;
-      border-radius: 3px 3px 2px 2px;
+      border-radius: 999px;
       background: var(--bg-track);
-      opacity: 0.62;
+      opacity: 0.65;
       transform-origin: bottom center;
       transition:
         opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
@@ -400,15 +401,15 @@
         transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
         box-shadow 0.22s ease;
     }
-    .pbar-ok { background: var(--sage); opacity: 0.30; filter: saturate(0.45); }
-    .pbar-warn { background: var(--terracotta); opacity: 0.38; filter: saturate(0.48); }
-    .pbar-exp { background: var(--brick); opacity: 0.42; filter: saturate(0.52); }
+    .pbar-ok { background: var(--sage); opacity: 0.42; filter: saturate(0.55); }
+    .pbar-warn { background: var(--terracotta); opacity: 0.50; filter: saturate(0.58); }
+    .pbar-exp { background: var(--brick); opacity: 0.54; filter: saturate(0.62); }
 
     .popup-pulse-bars.is-hovering .pbar[data-dist="0"] {
       opacity: 1;
       filter: saturate(1.12);
-      transform: scaleY(1.22);
-      box-shadow: 0 2px 5px rgba(28, 25, 23, 0.16);
+      transform: scaleY(1.24);
+      box-shadow: 0 2px 5px rgba(28, 25, 23, 0.18);
     }
     .popup-pulse-bars.is-hovering .pbar[data-spark-kind="empty"][data-dist="0"] {
       opacity: 0.92;
@@ -416,26 +417,27 @@
       box-shadow: none;
     }
     .popup-pulse-bars.is-hovering .pbar[data-dist="1"] {
-      opacity: 0.76;
+      opacity: 0.78;
       filter: saturate(0.86);
-      transform: scaleY(1.11);
+      transform: scaleY(1.12);
     }
     .popup-pulse-bars.is-hovering .pbar[data-dist="2"] {
-      opacity: 0.56;
-      filter: saturate(0.64);
+      opacity: 0.58;
+      filter: saturate(0.66);
       transform: scaleY(1.05);
     }
     .popup-pulse-bars.is-hovering .pbar[data-dist="3"] {
-      opacity: 0.40;
+      opacity: 0.42;
       filter: saturate(0.48);
       transform: scaleY(1.01);
     }
     .popup-pulse-bars.is-hovering .pbar[data-dist="far"] {
-      opacity: 0.24;
+      opacity: 0.26;
       filter: saturate(0.32);
       transform: scaleY(1);
     }
     .popup-pulse-stat {
+      margin-left: auto;
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
       font-size: 10.5px;
@@ -619,6 +621,33 @@
       fill: currentColor;
       flex-shrink: 0;
     }
+    .popup-toast {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      margin-bottom: 7px;
+      border-radius: 9px;
+      font-size: 11px;
+      line-height: 1.4;
+      flex-shrink: 0;
+    }
+    .popup-toast.show { display: flex; }
+    .popup-toast.toast-ok {
+      background: var(--sage-soft);
+      border: 1px solid var(--sage-border);
+      color: var(--sage);
+    }
+    .popup-toast.toast-warn {
+      background: var(--terracotta-soft);
+      border: 1px solid #F0D4C1;
+      color: var(--terracotta);
+    }
+    .popup-toast.toast-err {
+      background: var(--brick-soft);
+      border: 1px solid var(--brick-border);
+      color: var(--brick);
+    }
   </style>
 </head>
 <body>
@@ -645,14 +674,17 @@
     <button id="btnPopupOpenExpired">切换页签检查</button>
   </div>
 
+  <!-- 手动操作即时反馈条 -->
+  <div id="popupToast" class="popup-toast" role="status" aria-live="polite"></div>
+
   <!-- 各网站独立状态 -->
   <div id="sitesBox" class="site-card">
     <div class="muted" style="padding:6px;">正在加载站点状态...</div>
   </div>
 
-  <!-- 当前选中站点最近 16 次保活脉搏图 -->
+  <!-- 当前选中站点近 10 次保活脉搏图 -->
   <div id="popupPulseCard" class="popup-pulse-card hidden">
-    <span class="popup-pulse-label">最近 16 次脉搏</span>
+    <span class="popup-pulse-label">近 10 次</span>
     <div id="popupPulseBars" class="popup-pulse-bars"></div>
     <span id="popupPulseStat" class="popup-pulse-stat"></span>
   </div>

@@ -352,7 +352,7 @@ function checkSiteIntervalWarn() {
   $('sIntervalWarn').style.display = v < 3 ? 'block' : 'none';
 }
 
-const EXPORT_TOKEN_KEY_RE = /(token|csrf|xsrf|auth|ticket|session|sid|signature|sig|sign|nonce|pageid|access_token|id_token|jwt|cookie|secret|apikey|api_key|access_key|secret_key|password|passwd|pwd|credential|user|uid|member|account|openid|unionid|traceid|trace_id|enterprise|tenant|hint)/i;
+const EXPORT_TOKEN_KEY_RE = /(token|csrf|xsrf|auth|ticket|session|sid|signature|sig|sign|nonce|pageid|contextid|kdservice|access_token|id_token|jwt|cookie|secret|apikey|api_key|access_key|secret_key|password|passwd|pwd|credential|user|uid|member|account|openid|unionid|traceid|trace_id|enterprise|tenant|hint)/i;
 const EXPORT_OPAQUE_BLOB_RE = /^(Bearer\s+\S+|Basic\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9+/=_-]{64,})$/i;
 
 function isSensitiveValue(key, val) {
@@ -364,8 +364,8 @@ function isSensitiveValue(key, val) {
   return false;
 }
 
-function sanitizeJsonTokens(obj, scrubbedList = null) {
-  if (Array.isArray(obj)) return obj.map((item) => sanitizeJsonTokens(item, scrubbedList));
+function sanitizeJsonTokens(obj, scrubbedList = null, mask = '') {
+  if (Array.isArray(obj)) return obj.map((item) => sanitizeJsonTokens(item, scrubbedList, mask));
   if (obj && typeof obj === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(obj)) {
@@ -373,10 +373,10 @@ function sanitizeJsonTokens(obj, scrubbedList = null) {
         const trimmed = v.trim();
         if (isSensitiveValue(k, v)) {
           if (trimmed && scrubbedList) scrubbedList.push(k);
-          out[k] = '';
+          out[k] = trimmed ? mask : '';
         } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
           try {
-            out[k] = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList));
+            out[k] = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList, mask));
           } catch {
             out[k] = v;
           }
@@ -385,9 +385,9 @@ function sanitizeJsonTokens(obj, scrubbedList = null) {
         }
       } else if (typeof v === 'number' && EXPORT_TOKEN_KEY_RE.test(k)) {
         if (scrubbedList) scrubbedList.push(k);
-        out[k] = '';
+        out[k] = mask;
       } else {
-        out[k] = sanitizeJsonTokens(v, scrubbedList);
+        out[k] = sanitizeJsonTokens(v, scrubbedList, mask);
       }
     }
     return out;
@@ -395,42 +395,126 @@ function sanitizeJsonTokens(obj, scrubbedList = null) {
   return obj;
 }
 
-function sanitizeSiteForExport(site, scrubbedList = null) {
-  const copy = { ...site };
-  // 1) 脱敏 endpointPath 查询参数中的 Token / 签名 / 用户标识 / 长加密串
-  if (copy.endpointPath && copy.endpointPath.includes('?')) {
-    try {
-      const u = new URL(copy.endpointPath, 'https://placeholder.local');
-      let changed = false;
-      for (const [k, v] of Array.from(u.searchParams.entries())) {
-        const trimmed = String(v || '').trim();
-        if (isSensitiveValue(k, trimmed)) {
-          if (trimmed && scrubbedList) scrubbedList.push(k);
-          u.searchParams.set(k, '');
-          changed = true;
-        } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-          try {
-            const nextStr = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList));
-            if (nextStr !== trimmed) {
-              u.searchParams.set(k, nextStr);
-              changed = true;
-            }
-          } catch {
-            // ignore
-          }
-        }
+function sanitizeSearchParamsUnified(params, { scrubbedList = null, mask = '', labelPrefix = '' } = {}) {
+  let changed = false;
+  for (const [k, v] of Array.from(params.entries())) {
+    const trimmed = String(v || '').trim();
+    if (isSensitiveValue(k, trimmed)) {
+      if (trimmed) {
+        if (scrubbedList) scrubbedList.push(labelPrefix ? `${labelPrefix}.${k}` : k);
+        params.set(k, mask);
+        changed = true;
       }
-      if (changed) copy.endpointPath = u.pathname + u.search;
+    } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const nextStr = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList, mask));
+        if (nextStr !== trimmed) {
+          params.set(k, nextStr);
+          changed = true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return changed;
+}
+
+function sanitizeHashUnified(rawHash, { scrubbedList = null, mask = '', labelPrefix = '' } = {}) {
+  if (!rawHash || rawHash === '#') return rawHash || '';
+  const body = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
+  if (!body) return '';
+  const qIdx = body.indexOf('?');
+  if (qIdx >= 0) {
+    const prefix = body.slice(0, qIdx);
+    const queryStr = body.slice(qIdx + 1);
+    try {
+      const params = new URLSearchParams(queryStr);
+      if (sanitizeSearchParamsUnified(params, { scrubbedList, mask, labelPrefix })) {
+        return `#${prefix}?${params.toString()}`;
+      }
     } catch {
       // ignore
     }
+    return rawHash;
+  }
+  if (body.includes('=')) {
+    try {
+      const params = new URLSearchParams(body);
+      if (sanitizeSearchParamsUnified(params, { scrubbedList, mask, labelPrefix })) {
+        return `#${params.toString()}`;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (EXPORT_OPAQUE_BLOB_RE.test(body.trim())) {
+    if (scrubbedList) scrubbedList.push(labelPrefix ? `${labelPrefix}#hash` : 'hash');
+    return mask ? `#${mask}` : '#';
+  }
+  return rawHash;
+}
+
+function sanitizeUrlUnified(rawUrl, { mode = 'display', scrubbedList = null, labelPrefix = '' } = {}) {
+  const input = String(rawUrl || '').trim();
+  if (!input) return '';
+  const mask = mode === 'export' ? '' : '***';
+  const isAbsolute = /^https?:\/\//i.test(input);
+  try {
+    const u = isAbsolute ? new URL(input) : new URL(input, 'https://placeholder.local');
+    let changed = false;
+    if (u.username) {
+      if (scrubbedList) scrubbedList.push(labelPrefix ? `${labelPrefix}.username` : 'username');
+      u.username = mask;
+      changed = true;
+    }
+    if (u.password) {
+      if (scrubbedList) scrubbedList.push(labelPrefix ? `${labelPrefix}.password` : 'password');
+      u.password = mask;
+      changed = true;
+    }
+    if (sanitizeSearchParamsUnified(u.searchParams, { scrubbedList, mask, labelPrefix })) {
+      changed = true;
+    }
+    const cleanHash = sanitizeHashUnified(u.hash, { scrubbedList, mask, labelPrefix });
+    if (cleanHash !== u.hash) {
+      changed = true;
+    }
+    if (!changed) return input;
+    if (isAbsolute) {
+      const auth = (u.username || u.password) ? `${u.username}${u.password ? `:${u.password}` : ''}@` : '';
+      const pathPart = (u.pathname === '/' && !u.search && !cleanHash) ? '' : `${u.pathname}${u.search}${cleanHash}`;
+      return `${u.protocol}//${auth}${u.host}${pathPart}`;
+    }
+    return `${u.pathname}${u.search}${cleanHash}`;
+  } catch {
+    return input.replace(/([?&#][^=&#]*?(?:token|csrf|xsrf|auth|ticket|session|sid|sign|nonce|pageid|contextid|kdservice|jwt|cookie|secret|key|pass|pwd|uid|user|account|openid|unionid)[^=&#]*=)[^&#]*/gi, `$1${mask}`);
+  }
+}
+
+function sanitizeSiteForExport(site, scrubbedList = null) {
+  const copy = { ...site };
+  // 0) 脱敏网站启动地址 siteUrl（含 query、hash 与内嵌凭据）
+  if (copy.siteUrl) {
+    copy.siteUrl = sanitizeUrlUnified(copy.siteUrl, {
+      mode: 'export',
+      scrubbedList,
+      labelPrefix: 'siteUrl'
+    });
+  }
+  // 1) 脱敏 endpointPath 查询参数与 hash 中的 Token / 签名 / 用户标识 / 长加密串
+  if (copy.endpointPath && (copy.endpointPath.includes('?') || copy.endpointPath.includes('#'))) {
+    copy.endpointPath = sanitizeUrlUnified(copy.endpointPath, {
+      mode: 'export',
+      scrubbedList
+    });
   }
   // 2) 脱敏 postBody（JSON / 嵌套 JSON / 表单参数 / 长加密载荷）
   const rawBody = String(copy.postBody || '').trim();
   if (rawBody) {
     if (rawBody.startsWith('{') || rawBody.startsWith('[')) {
       try {
-        copy.postBody = JSON.stringify(sanitizeJsonTokens(JSON.parse(rawBody), scrubbedList));
+        copy.postBody = JSON.stringify(sanitizeJsonTokens(JSON.parse(rawBody), scrubbedList, ''));
       } catch {
         if (EXPORT_OPAQUE_BLOB_RE.test(rawBody)) {
           if (scrubbedList) scrubbedList.push('postBody');
@@ -440,26 +524,9 @@ function sanitizeSiteForExport(site, scrubbedList = null) {
     } else if (rawBody.includes('=')) {
       try {
         const params = new URLSearchParams(rawBody);
-        let changed = false;
-        for (const [k, v] of Array.from(params.entries())) {
-          const trimmed = String(v || '').trim();
-          if (isSensitiveValue(k, trimmed)) {
-            if (trimmed && scrubbedList) scrubbedList.push(k);
-            params.set(k, '');
-            changed = true;
-          } else if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-            try {
-              const nextStr = JSON.stringify(sanitizeJsonTokens(JSON.parse(trimmed), scrubbedList));
-              if (nextStr !== trimmed) {
-                params.set(k, nextStr);
-                changed = true;
-              }
-            } catch {
-              // ignore
-            }
-          }
+        if (sanitizeSearchParamsUnified(params, { scrubbedList, mask: '' })) {
+          copy.postBody = params.toString();
         }
-        if (changed) copy.postBody = params.toString();
       } catch {
         // ignore
       }
@@ -474,13 +541,62 @@ function sanitizeSiteForExport(site, scrubbedList = null) {
     try {
       const parsed = JSON.parse(rawHdr);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        copy.customHeaders = JSON.stringify(sanitizeJsonTokens(parsed, scrubbedList));
+        copy.customHeaders = JSON.stringify(sanitizeJsonTokens(parsed, scrubbedList, ''));
       }
     } catch {
       // ignore
     }
   }
   return copy;
+}
+
+function getRemovableOriginPatterns(deletedSite, allSites) {
+  const targetDomain = normalizeDomain(deletedSite && deletedSite.domain);
+  const targetHostOnly = targetDomain.replace(/:\d+$/, '');
+  if (!targetHostOnly) return [];
+
+  const remaining = (allSites || []).filter((s) => s && s.id !== (deletedSite && deletedSite.id));
+  for (const s of remaining) {
+    const otherDomain = normalizeDomain(s.domain);
+    const otherHostOnly = otherDomain.replace(/:\d+$/, '');
+    if (!otherHostOnly) continue;
+    if (otherHostOnly === targetHostOnly) return [];
+    if (targetHostOnly.startsWith('*.')) {
+      const base = targetHostOnly.slice(2);
+      const otherBase = otherHostOnly.startsWith('*.') ? otherHostOnly.slice(2) : otherHostOnly;
+      if (otherBase === base || otherBase.endsWith('.' + base)) return [];
+    }
+  }
+  return domainToOriginPatterns(targetHostOnly);
+}
+
+function formatManualPingFeedback(resp) {
+  const summary = resp && resp.summary;
+  if (!summary) {
+    return { text: '手动保活请求未返回执行结果，请查看日志', type: 'warn' };
+  }
+  if (summary.busy) {
+    return { text: '后台保活任务正在执行中，请稍后再试', type: 'warn' };
+  }
+  if (summary.total === 0) {
+    if (summary.noOpenTabs) {
+      return { text: `未检测到已打开的保活站点页签（跳过 ${summary.skipped} 个）`, type: 'warn' };
+    }
+    return { text: `没有可执行的已启用站点（跳过 ${summary.skipped} 个）`, type: 'warn' };
+  }
+  const parts = [];
+  if (summary.success > 0) parts.push(`成功 ${summary.success} 个`);
+  if (summary.expired > 0) parts.push(`失效 ${summary.expired} 个`);
+  if (summary.failed > 0) parts.push(`失败 ${summary.failed} 个`);
+  if (summary.skipped > 0) parts.push(`跳过 ${summary.skipped} 个`);
+
+  if (summary.failed === 0 && summary.expired === 0) {
+    return { text: `手动保活完成：${parts.join('，')}`, type: 'ok' };
+  }
+  if (summary.success > 0) {
+    return { text: `手动保活部分异常：${parts.join('，')}（请查看日志）`, type: 'warn' };
+  }
+  return { text: `手动保活未成功：${parts.join('，')}（请查看日志）`, type: 'err' };
 }
 
 function renderEnvTagHtml(tag) {
@@ -569,13 +685,15 @@ function estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt, inQui
   return formatCountdownSec(diffSec);
 }
 
+const PULSE_DISPLAY_COUNT = 10;
+
 function renderPulseBarsHtml(pulses) {
-  const list = Array.isArray(pulses) ? pulses.slice(-16) : [];
-  const padCount = Math.max(0, 16 - list.length);
-  const maxMs = Math.max(240, ...list.map((p) => (p && p.ok && p.ms > 0 ? p.ms : 0)));
+  const list = Array.isArray(pulses) ? pulses.slice(-PULSE_DISPLAY_COUNT) : [];
+  const padCount = Math.max(0, PULSE_DISPLAY_COUNT - list.length);
+  const maxMs = Math.max(400, ...list.map((p) => (p && p.ok && p.ms > 0 ? p.ms : 0)));
   const bars = [];
   for (let i = 0; i < padCount; i++) {
-    bars.push('<span class="pbar" style="--bar-h:26%;" data-spark-kind="empty" data-spark-tip="暂无记录"></span>');
+    bars.push('<span class="pbar" style="--bar-h:24%;" data-spark-kind="empty" data-spark-tip="暂无记录"></span>');
   }
   list.forEach((p, idx) => {
     const isLatest = idx === list.length - 1;
@@ -584,12 +702,12 @@ function renderPulseBarsHtml(pulses) {
     const stText = p.ok ? '保活成功' : (p.expired ? '会话失效' : '请求异常');
     const msText = p.ms > 0 ? ` · ${p.ms}ms` : '';
     const tip = `${fmtLogTime({ ts: p.ts })} · ${stText}${msText}`;
-    // 延迟柱状 Sparkline：成功按相对耗时映射 38%~100%，异常固定 88% 醒目提示
-    let pct = 52;
+    // 幂次缩放延迟柱高：既凸显慢请求尖峰，也避免单次超时把其余正常柱子压成小圆点
+    let pct = 50;
     if (!p.ok) {
-      pct = 88;
+      pct = 92;
     } else if (p.ms > 0) {
-      pct = Math.round(38 + Math.min(1, p.ms / maxMs) * 62);
+      pct = Math.round(32 + Math.min(1, Math.pow(p.ms / maxMs, 0.35)) * 68);
     }
     bars.push(`<span class="pbar ${cls}${isLatest ? ' pbar-latest' : ''}" style="--bar-h:${pct}%;" data-spark-kind="${kind}" data-spark-tip="${escapeHtml(tip)}"></span>`);
   });
@@ -597,10 +715,76 @@ function renderPulseBarsHtml(pulses) {
 }
 
 // ---------- 渲染：顶部状态 & 页签 1（分站点实时保活总览） ----------
+function isCompactSite(item) {
+  return !item.site.enabled || item.tabCount === 0;
+}
+
+function renderOverviewCards(summaries, renderContent) {
+  const grid = $('overviewGrid');
+  // 在后台打开网站时保留原布局，切回设置页后再展示归位动画。
+  if (document.hidden && grid.querySelector('[data-site-id]')) return;
+  // 自动分组只改变呈现顺序，组内沿用已保存的站点顺序。
+  const expanded = [];
+  const compact = [];
+  for (const item of summaries) (isCompactSite(item) ? compact : expanded).push(item);
+  const items = expanded.concat(compact);
+  const oldCards = new Map(Array.from(grid.children, el => [el.dataset.siteId, el]));
+  const changed = items.length !== grid.childElementCount || items.some((item, i) => {
+    const el = grid.children[i];
+    return el.dataset.siteId !== item.site.id || el.classList.contains('is-compact') !== isCompactSite(item);
+  });
+  const before = new Map();
+  if (changed && grid.offsetWidth && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    for (const [id, el] of oldCards) before.set(id, el.getBoundingClientRect());
+  }
+
+  // 快速连续切换时，从当前画面衔接，先消除上次位移再测量目标位置。
+  if (changed) {
+    for (const animation of grid.getAnimations({ subtree: true })) {
+      if (animation.id === 'site-reflow') animation.cancel();
+    }
+  }
+
+  // 保留卡片外层，避免开关回调与存储通知连续刷新时打断归位动画。
+  const cards = items.map(item => {
+    const card = oldCards.get(item.site.id) || document.createElement('div');
+    card.dataset.siteId = item.site.id;
+    card.draggable = true;
+    card.innerHTML = renderContent(item, card);
+    return card;
+  });
+  if (!changed) return;
+  grid.replaceChildren(...cards);
+
+  // 按站点 ID 从旧位置平移到新位置，展开时逐步显示详情，避免拉伸文字。
+  if (!before.size) return;
+  const after = cards.map(card => card.getBoundingClientRect());
+  cards.forEach((card, i) => {
+    const from = before.get(card.dataset.siteId);
+    if (!from) return;
+    const to = after[i];
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    if (!dx && !dy && from.height === to.height) return;
+    const start = { translate: `${dx}px ${dy}px`, opacity: 0.65 };
+    const end = { translate: '0px 0px' };
+    if (to.height > from.height) {
+      start.clipPath = `inset(0 0 ${to.height - from.height}px round 14px)`;
+      end.clipPath = 'inset(0 round 14px)';
+    }
+    card.animate([start, end], {
+      id: 'site-reflow', duration: 360, easing: 'cubic-bezier(.22, .8, .3, 1)'
+    });
+  });
+}
+
 function renderHeaderAndOverview(data) {
   const { globalConfig, sites, siteSummaries, sniffer, dailyStats, notificationPermission, lastTickAt, nextAlarmAt, inQuietHours } = data;
   const sniffing = sniffer && sniffer.activeUntil > Date.now();
   const enabledSitesCount = sites.filter((s) => s.enabled).length;
+  const openSitesCount = siteSummaries.filter((x) => x.tabCount > 0).length;
+  const openEnabledItems = siteSummaries.filter((x) => x.site && x.site.enabled && x.tabCount > 0);
+  const guardedSitesCount = openEnabledItems.filter((x) => !x.expired && x.failures === 0 && x.hasPermission !== false).length;
 
   const pill = $('statusPill');
   const pillText = $('statusPillText');
@@ -619,12 +803,21 @@ function renderHeaderAndOverview(data) {
     pillText.textContent = isWeekendQuiet ? '静默时段 (非工作日)' : `静默时段 (${we}-${ws})`;
     pill.title = `守护时段：${globalConfig.workWeekdaysOnly ? '周一至周五 ' : '每日 '}${ws}–${we}`;
     pill.className = 'status-pill pill-quiet';
-  } else if (enabledSitesCount === sites.length) {
+  } else if (guardedSitesCount === sites.length) {
     pillText.textContent = '全部守护中';
     pill.className = 'status-pill pill-on';
-  } else {
-    pillText.textContent = `守护中 (${enabledSitesCount}/${sites.length})`;
+  } else if (guardedSitesCount > 0) {
+    pillText.textContent = `守护中 (${guardedSitesCount}/${sites.length})`;
+    pill.title = `已启用 ${enabledSitesCount}/${sites.length}，其中 ${guardedSitesCount} 个已打开站点正在正常守护`;
     pill.className = 'status-pill pill-on';
+  } else if (openEnabledItems.length === 0) {
+    pillText.textContent = '待命中';
+    pill.title = `已启用 ${enabledSitesCount}/${sites.length}，当前无已打开的启用站点`;
+    pill.className = 'status-pill pill-quiet';
+  } else {
+    pillText.textContent = `需关注 (${openEnabledItems.length})`;
+    pill.title = `已打开的 ${openEnabledItems.length} 个启用站点存在失效、重试或待授权状态`;
+    pill.className = 'status-pill pill-quiet';
   }
 
   // 域名未授权一键授权条
@@ -700,8 +893,8 @@ function renderHeaderAndOverview(data) {
       digestTitleEl.textContent = '静默时段暂停守护';
       digestTitleEl.className = 'digest-title is-muted';
     } else {
-      digestTitleEl.textContent = `${enabledSitesCount} 个网站守护中`;
-      digestTitleEl.className = 'digest-title';
+      digestTitleEl.textContent = `${guardedSitesCount} 个网站守护中`;
+      digestTitleEl.className = guardedSitesCount > 0 ? 'digest-title' : 'digest-title is-muted';
     }
 
     const subParts = [];
@@ -713,7 +906,11 @@ function renderHeaderAndOverview(data) {
     }
     if (sites.length > 0) {
       subParts.push(`已启用 ${enabledSitesCount}/${sites.length}`);
-      subParts.push(`已打开 ${openTabsTotal} 个页签`);
+      subParts.push(
+        openTabsTotal > 0
+          ? `已打开 ${openSitesCount} 站 / ${openTabsTotal} 页签`
+          : '已打开 0 个页签'
+      );
     } else {
       subParts.push('点击下方「+ 新增保活网站」开始守护');
     }
@@ -750,7 +947,7 @@ function renderHeaderAndOverview(data) {
   if (siteSummaries.length === 0) {
     $('overviewGrid').innerHTML = '<div class="site-bento-card"><span class="muted">尚未配置保活网站，请点击上方「+ 新增保活网站」。</span></div>';
   } else {
-    $('overviewGrid').innerHTML = siteSummaries.map((item) => {
+    renderOverviewCards(siteSummaries, (item, card) => {
       const s = item.site;
       let haloClass = 'halo-muted';
       let cardStateClass = 'state-unopened';
@@ -797,10 +994,43 @@ function renderHeaderAndOverview(data) {
       const nextText = estimateNextPingText(item, globalConfig, lastTickAt, nextAlarmAt, !!inQuietHours);
       const envTagHtml = renderEnvTagHtml(s.envTag);
 
-      const fullSubTitle = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 上次续期：${fmtAgo(item.lastSuccess)}`;
+      const safeSiteDisplay = sanitizeUrlUnified(s.siteUrl || s.domain, { mode: 'display' }) || s.domain;
+      const fullSubTitle = `${safeSiteDisplay} · 闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 最近续期：${fmtAgo(item.lastSuccess)}`;
+      const isCompact = isCompactSite(item);
+      const openDisabledAttr = !s.siteUrl && item.tabCount === 0
+        ? 'disabled title="通配符域名无固定入口地址"'
+        : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(safeSiteDisplay)}`}"`;
 
-      return `<div class="site-bento-card ${cardStateClass}" draggable="true" data-site-id="${escapeHtml(s.id)}">
-        <div class="site-bento-head">
+      card.className = `site-bento-card ${cardStateClass}${isCompact ? ' is-compact' : ''}`;
+      if (isCompact) {
+        const compactTitle = `${s.name} · ${fullSubTitle}`;
+        return `<div class="compact-row">
+            <div class="compact-identity" data-sub-site="${escapeHtml(s.id)}" title="${escapeHtml(compactTitle)}">
+              ${renderFaviconHtml(s, { cachedFavIconUrl: item.favIconUrl })}
+              <span class="compact-name">${escapeHtml(s.name)}</span>
+              ${envTagHtml}
+              <span class="halo-dot ${haloClass}"></span>
+              ${tagHtml}
+              ${permTag}
+              ${fastTag}
+            </div>
+            <div class="compact-actions">
+              <div class="action-capsule action-capsule-compact">
+                <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${openDisabledAttr}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
+                <span class="cap-vsep" aria-hidden="true"></span>
+                <button class="cap-btn cap-btn-icon" data-ov-sniff="${escapeHtml(s.id)}" title="探测只读接口" aria-label="探测 ${escapeHtml(s.name)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg></button>
+                <button class="cap-btn cap-btn-icon" data-ov-logs="${escapeHtml(s.id)}" title="查看日志" aria-label="查看 ${escapeHtml(s.name)} 日志"><svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></button>
+                <button class="cap-btn cap-btn-icon" data-ov-edit="${escapeHtml(s.id)}" title="编辑设置" aria-label="编辑 ${escapeHtml(s.name)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+              </div>
+              <label class="ios-switch is-compact" title="${s.enabled ? '点击暂停该网站保活' : '点击开启该网站保活'}">
+                <input type="checkbox" data-ov-switch="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} aria-label="${escapeHtml(s.name)}保活开关" />
+                <span class="ios-track"></span>
+              </label>
+            </div>
+          </div>`;
+      }
+
+      return `<div class="site-bento-head">
           <div class="site-bento-identity">
             ${renderFaviconHtml(s, { cachedFavIconUrl: item.favIconUrl })}
             <div class="site-bento-titles">
@@ -812,7 +1042,10 @@ function renderHeaderAndOverview(data) {
                 ${permTag}
                 ${fastTag}
               </div>
-              <div class="site-domain-line" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.siteUrl || s.domain)}</div>
+              <div class="site-domain-line" data-sub-site="${escapeHtml(s.id)}" title="${escapeHtml(fullSubTitle)}">
+                <span class="site-domain-url">${escapeHtml(safeSiteDisplay)}</span>
+                <span class="site-domain-meta">· 闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m</span>
+              </div>
             </div>
           </div>
 
@@ -847,17 +1080,13 @@ function renderHeaderAndOverview(data) {
           </div>
         </div>
 
-        <div class="pulse-row">
-          <span class="pulse-label">最近 16 次脉搏</span>
-          <div class="pulse-bars">${renderPulseBarsHtml(item.recentPulses)}</div>
-        </div>
-
         <div class="site-bento-foot">
-          <div class="site-bento-sub" data-sub-site="${escapeHtml(s.id)}" title="${escapeHtml(fullSubTitle)}">
-            闲置 ${s.idleMin}m / 间隔 ${s.intervalMin}m
+          <div class="pulse-inline">
+            <span class="pulse-label">近 ${PULSE_DISPLAY_COUNT} 次</span>
+            <div class="pulse-bars">${renderPulseBarsHtml(item.recentPulses)}</div>
           </div>
           <div class="action-capsule">
-            <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${!s.siteUrl && item.tabCount === 0 ? 'disabled title="通配符域名无固定入口地址"' : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(s.siteUrl || s.domain)}`}"`}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
+            <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${openDisabledAttr}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
             <span class="cap-sep">·</span>
             <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>探测</button>
             <span class="cap-sep">·</span>
@@ -865,9 +1094,8 @@ function renderHeaderAndOverview(data) {
             <span class="cap-sep">·</span>
             <button class="cap-btn" data-ov-edit="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑</button>
           </div>
-        </div>
-      </div>`;
-    }).join('');
+        </div>`;
+    });
   }
 
   // 底部 Edge 休眠白名单快捷复制
@@ -901,7 +1129,10 @@ function tickOverviewCountdowns() {
     const subEl = panel.querySelector(`[data-sub-site="${CSS.escape(item.site.id)}"]`);
     if (subEl) {
       const s = item.site;
-      subEl.title = `闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 最近续期：${fmtAgo(item.lastSuccess)}`;
+      const isCompact = isCompactSite(item);
+      const safeSiteDisplay = sanitizeUrlUnified(s.siteUrl || s.domain, { mode: 'display' }) || s.domain;
+      const base = `${safeSiteDisplay} · 闲置 ${s.idleMin}分钟 / 间隔 ${s.intervalMin}分钟 · 上次操作：${fmtAgo(item.lastActivity)} · 最近续期：${fmtAgo(item.lastSuccess)}`;
+      subEl.title = isCompact ? `${s.name} · ${base}` : base;
     }
   }
 }
@@ -1232,7 +1463,7 @@ function renderExportSitePicker(data) {
           ${envHtml}
           ${pausedHtml}
         </div>
-        <div class="export-site-domain" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.domain)}</div>
+        <div class="export-site-domain" title="${escapeHtml(sanitizeUrlUnified(s.siteUrl || s.domain, { mode: 'display' }) || s.domain)}">${escapeHtml(s.domain)}</div>
       </div>
     </label>`;
   }).join('');
@@ -1284,6 +1515,7 @@ function renderLogsTab(data) {
 // ---------- 总加载 ----------
 async function loadAll(initForms = false) {
   const data = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
+  if (!initForms && (isDraggingCard || isDraggingSidebar)) return;
   currentData = data;
   renderHeaderAndOverview(data);
   renderSiteSidebar(data.sites, initForms);
@@ -1326,11 +1558,15 @@ async function runEndpointTest(boxId, siteCfg, origin) {
   const r = resp.result;
   const statusLine = r.expiredReason
     ? `⚠️ 疑似会话失效：${r.expiredReason}`
-    : (r.ok ? '✅ 请求成功（未命中登录失效特征）' : `⚠️ 异常状态码 HTTP ${r.status}`);
+    : (r.ok
+      ? (r.verificationMode === 'whitelist'
+        ? '✅ 请求成功（已通过成功白名单校验）'
+        : '✅ 请求成功（未命中登录失效特征，建议配置成功白名单以防假 200）')
+      : `⚠️ 异常状态码 HTTP ${r.status}`);
   showTestBox(boxId, r.ok && !r.expiredReason, [
     statusLine,
-    `目标 URL：${r.method} ${r.targetUrl}`,
-    `HTTP 状态：${r.status} ｜ 耗时：${r.elapsed}ms${r.redirected ? ` ｜ 重定向至：${r.finalUrl}` : ''}`,
+    `目标 URL：${r.method} ${sanitizeUrlUnified(r.targetUrl, { mode: 'display' })}`,
+    `HTTP 状态：${r.status} ｜ 耗时：${r.elapsed}ms${r.redirected ? ` ｜ 重定向至：${sanitizeUrlUnified(r.finalUrl, { mode: 'display' })}` : ''}`,
     `响应预览：${r.preview || '(空响应体)'}`
   ].join('\n'));
 }
@@ -1361,11 +1597,12 @@ $('btnManualAll').addEventListener('click', async () => {
   const label = btn.querySelector('span');
   btn.disabled = true;
   if (label) label.textContent = '执行中...';
-  await chrome.runtime.sendMessage({ type: 'MANUAL_PING' });
+  const resp = await chrome.runtime.sendMessage({ type: 'MANUAL_PING' }).catch(() => null);
   btn.disabled = false;
   if (label) label.textContent = '全部手动保活';
   await loadAll(false);
-  setToast('已触发全部在线站点的手动保活', 'ok');
+  const fb = formatManualPingFeedback(resp);
+  setToast(fb.text, fb.type);
 });
 
 // #11 主题切换（auto -> light -> dark）
@@ -1461,7 +1698,7 @@ $('overviewGrid').addEventListener('mousemove', (e) => {
     }
   }
 
-  // 2) 最近 16 次脉搏条聚光波浪 + Tooltip
+  // 2) 近 10 次细短脉搏条聚光波浪 + Tooltip
   const container = e.target.closest('.pulse-bars');
   if (!container) {
     if (activePulseContainer) clearPulseWave();
@@ -1542,6 +1779,7 @@ $('overviewGrid').addEventListener('dragover', (e) => {
 
   const target = e.target.closest('.site-bento-card[data-site-id]');
   if (!target || target === draggedCardEl) return;
+  if (target.classList.contains('is-compact') !== draggedCardEl.classList.contains('is-compact')) return;
 
   const now = Date.now();
   if (now - lastCardSwapAt < 90) return;
@@ -1565,22 +1803,27 @@ $('overviewGrid').addEventListener('drop', (e) => {
 });
 
 $('overviewGrid').addEventListener('dragend', async () => {
-  if (!isDraggingCard) return;
-  if (draggedCardEl) draggedCardEl.classList.remove('is-dragging');
-  const orderedIds = Array.from($('overviewGrid').querySelectorAll('.site-bento-card[data-site-id]'))
-    .map((el) => el.dataset.siteId)
-    .filter(Boolean);
+  if (!isDraggingCard || !draggedCardEl) return;
+  draggedCardEl.classList.remove('is-dragging');
+  // 只回填被拖动组的原始位置，另一组的索引保持不变。
+  const compact = draggedCardEl.classList.contains('is-compact');
+  const groupIds = Array.from($('overviewGrid').children)
+    .filter(el => el.classList.contains('is-compact') === compact)
+    .map(el => el.dataset.siteId);
+  const group = new Set(groupIds);
+  let index = 0;
   isDraggingCard = false;
   draggedCardEl = null;
   dragBlockedByControl = false;
 
   const prevIds = (currentData && currentData.sites ? currentData.sites : []).map((s) => s.id);
-  const changed = orderedIds.length === prevIds.length && orderedIds.some((id, i) => id !== prevIds[i]);
+  const orderedIds = prevIds.map(id => group.has(id) ? groupIds[index++] : id);
+  const changed = orderedIds.some((id, i) => id !== prevIds[i]);
   if (changed) {
     await chrome.runtime.sendMessage({ type: 'REORDER_SITES_ORDER', orderedIds });
-    await loadAll(false);
     setToast('已更新站点排序（设置页与弹窗已同步）', 'ok');
   }
+  await loadAll(false);
 });
 
 $('btnOverviewAddSite').addEventListener('click', () => {
@@ -1841,12 +2084,66 @@ $('btnGoSniffSite').addEventListener('click', () => {
   if (currentData) renderSniffer(currentData);
 });
 
-$('btnDeleteSite').addEventListener('click', async () => {
+let pendingDeleteSite = null;
+
+function closeDeleteSiteModal() {
+  pendingDeleteSite = null;
+  const modal = $('deleteSiteModal');
+  if (modal) modal.classList.remove('show');
+}
+
+function openDeleteSiteModal(site) {
+  if (!site || !currentData) return;
+  pendingDeleteSite = site;
+  const label = `${site.name} (${site.domain})`;
+  $('deleteModalDesc').textContent = `确认删除保活网站「${label}」及其独立日志？此操作不可撤销。`;
+
+  const removable = getRemovableOriginPatterns(site, currentData.sites);
+  const chk = $('chkDeleteRevokePerm');
+  const hint = $('deleteRevokeHint');
+  if (removable.length === 0) {
+    chk.checked = false;
+    chk.disabled = true;
+    hint.textContent = `其他保留站点仍在使用或依赖域名 ${site.domain} 的授权，删除本站点时将自动保留权限。`;
+  } else {
+    chk.disabled = false;
+    chk.checked = true;
+    hint.textContent = `撤销后扩展将不再访问 ${site.domain}，后续重新添加该域名时可再次授权。`;
+  }
+  $('deleteSiteModal').classList.add('show');
+}
+
+$('btnDeleteSite').addEventListener('click', () => {
   if (isNewDraftSite || !editingSiteId || !currentData) return;
   const site = currentData.sites.find((s) => s.id === editingSiteId);
-  const label = site ? `${site.name} (${site.domain})` : editingSiteId;
-  if (!confirm(`确认删除保活网站「${label}」及其独立日志？`)) return;
-  const resp = await chrome.runtime.sendMessage({ type: 'DELETE_SITE', siteId: editingSiteId });
+  if (!site) return;
+  openDeleteSiteModal(site);
+});
+
+$('btnCancelDeleteModal').addEventListener('click', closeDeleteSiteModal);
+
+$('deleteSiteModal').addEventListener('click', (e) => {
+  if (e.target === $('deleteSiteModal')) closeDeleteSiteModal();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('deleteSiteModal') && $('deleteSiteModal').classList.contains('show')) {
+    closeDeleteSiteModal();
+  }
+});
+
+$('btnConfirmDeleteModal').addEventListener('click', async () => {
+  if (!pendingDeleteSite) return;
+  const site = pendingDeleteSite;
+  const label = `${site.name} (${site.domain})`;
+  const revokePermission = !$('chkDeleteRevokePerm').disabled && $('chkDeleteRevokePerm').checked;
+  closeDeleteSiteModal();
+
+  const resp = await chrome.runtime.sendMessage({
+    type: 'DELETE_SITE',
+    siteId: site.id,
+    revokePermission
+  });
   editingSiteId = null;
   isNewDraftSite = false;
   siteFormDirty = false;
@@ -1855,7 +2152,13 @@ $('btnDeleteSite').addEventListener('click', async () => {
     populateSiteForm(resp.sites[0], false);
     renderSiteSidebar(resp.sites, false);
   }
-  setToast(`已删除网站「${label}」`, 'ok');
+  if (revokePermission && resp && resp.permissionRevoked) {
+    setToast(`已删除网站「${label}」并撤销浏览器域名授权`, 'ok');
+  } else if (revokePermission && resp && resp.permissionKeptReason === 'shared') {
+    setToast(`已删除网站「${label}」（其他站点仍在使用该域名，已保留权限）`, 'ok');
+  } else {
+    setToast(`已删除网站「${label}」`, 'ok');
+  }
 });
 
 // ---------- 探测器事件 ----------
@@ -1937,7 +2240,7 @@ $('candidatesContainer').addEventListener('click', async (e) => {
       populateSiteForm(updatedSite, false);
     }
     await loadAll(false);
-    setToast(`已为「${updatedSite.name}」采用接口：${updatedSite.method} ${updatedSite.endpointPath}`, 'ok');
+    setToast(`已为「${updatedSite.name}」采用接口：${updatedSite.method} ${sanitizeUrlUnified(updatedSite.endpointPath, { mode: 'display' })}`, 'ok');
   }
 });
 
@@ -2288,6 +2591,22 @@ $('btnExportLog').addEventListener('click', () => {
   a.click();
   URL.revokeObjectURL(url);
 });
+
+// 页签打开、跳转和关闭不一定产生存储变更。合并连续事件，返回设置页时同步。
+let tabRefreshTimer;
+function scheduleTabRefresh() {
+  clearTimeout(tabRefreshTimer);
+  if (document.hidden) return;
+  tabRefreshTimer = setTimeout(() => {
+    if (!document.hidden && !isDraggingCard && !isDraggingSidebar) loadAll(false);
+  }, 120);
+}
+chrome.tabs.onCreated.addListener(scheduleTabRefresh);
+chrome.tabs.onRemoved.addListener(scheduleTabRefresh);
+chrome.tabs.onUpdated.addListener((id, changes) => {
+  if (changes.url) scheduleTabRefresh();
+});
+document.addEventListener('visibilitychange', scheduleTabRefresh);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local') {

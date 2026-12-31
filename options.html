@@ -685,8 +685,13 @@
     .bento-sites {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
+      align-items: start;
+      gap: 10px 14px;
       margin-bottom: 16px;
+    }
+    /* 一张展开卡占三行，剩余列可依次放入三张紧凑卡。 */
+    @media (min-width: 821px) {
+      .bento-sites > .site-bento-card:not(.is-compact) { grid-row: span 3; }
     }
     @media (max-width: 820px) {
       .bento-sites { grid-template-columns: 1fr; }
@@ -697,12 +702,12 @@
       overflow: hidden;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 18px 20px;
+      border-radius: 16px;
+      padding: 13px 16px;
       box-shadow: var(--shadow-card);
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 9px;
       cursor: grab;
       will-change: transform;
       backface-visibility: hidden;
@@ -993,11 +998,25 @@
     .soft-tag-stone { background: var(--bg-subtle); color: var(--ink-muted); }
 
     .site-domain-line {
-      font-size: 12px;
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      font-size: 11.5px;
       line-height: 1.35;
       color: var(--ink-muted);
+    }
+    .site-domain-url {
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .site-domain-meta {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.86;
       white-space: nowrap;
     }
 
@@ -1011,23 +1030,23 @@
       background: rgba(128, 120, 110, 0.055);
       border: none;
       border-radius: 10px;
-      padding: 10px 14px;
+      padding: 8px 12px;
     }
     .sm-item { min-width: 0; }
     .sm-item:last-child { text-align: right; }
     @media (max-width: 480px) {
       .site-metrics {
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 10px 12px;
-        padding: 10px 14px;
+        gap: 8px 12px;
+        padding: 8px 12px;
       }
       .sm-item:last-child { text-align: left; }
     }
-    .sm-k { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+    .sm-k { font-size: 10.5px; color: var(--ink-muted); white-space: nowrap; }
     .sm-v {
       font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 600;
       color: var(--ink);
       margin-top: 2px;
@@ -1038,12 +1057,13 @@
     .sm-v.sage { color: var(--sage); }
     .sm-v.terra { color: var(--terracotta); }
 
-    /* #8 单站点延迟柱状 Sparkline：静默低饱和 + 悬停波浪渐显 + 底部基线对齐 */
-    .pulse-row {
-      display: flex;
+    /* #8 单站点细短柱状脉搏 Sparkline：并入底栏左侧，固定 4px 细圆角柱 + 悬停波浪渐显 */
+    .pulse-inline {
+      display: inline-flex;
       align-items: flex-end;
-      justify-content: space-between;
-      gap: 10px;
+      gap: 7px;
+      min-width: 0;
+      flex-shrink: 0;
     }
     .pulse-label {
       font-size: 11px;
@@ -1053,20 +1073,20 @@
       white-space: nowrap;
     }
     .pulse-bars {
-      flex: 1;
-      display: grid;
-      grid-template-columns: repeat(16, 1fr);
-      gap: 5px;
-      height: 22px;
-      align-items: end;
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 16px;
       cursor: pointer;
     }
     .pbar {
-      height: var(--bar-h, 28%);
-      min-height: 5px;
-      border-radius: 3px 3px 2px 2px;
+      width: 4px;
+      flex-shrink: 0;
+      height: var(--bar-h, 24%);
+      min-height: 4px;
+      border-radius: 999px;
       background: var(--bg-track);
-      opacity: 0.62;
+      opacity: 0.65;
       transform-origin: bottom center;
       transition:
         opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
@@ -1075,16 +1095,16 @@
         box-shadow 0.22s ease;
       cursor: pointer;
     }
-    .pbar-ok { background: var(--sage); opacity: 0.30; filter: saturate(0.45); }
-    .pbar-warn { background: var(--terracotta); opacity: 0.38; filter: saturate(0.48); }
-    .pbar-exp { background: var(--brick); opacity: 0.42; filter: saturate(0.52); }
+    .pbar-ok { background: var(--sage); opacity: 0.42; filter: saturate(0.55); }
+    .pbar-warn { background: var(--terracotta); opacity: 0.50; filter: saturate(0.58); }
+    .pbar-exp { background: var(--brick); opacity: 0.54; filter: saturate(0.62); }
 
     /* 悬停聚光波浪：命中柱 100% 饱和，向两侧逐级优雅递减 */
     .pulse-bars.is-hovering .pbar[data-dist="0"] {
       opacity: 1;
       filter: saturate(1.12);
-      transform: scaleY(1.22);
-      box-shadow: 0 2px 6px rgba(28, 25, 23, 0.16);
+      transform: scaleY(1.24);
+      box-shadow: 0 2px 6px rgba(28, 25, 23, 0.18);
     }
     .pulse-bars.is-hovering .pbar[data-spark-kind="empty"][data-dist="0"] {
       opacity: 0.92;
@@ -1092,22 +1112,22 @@
       box-shadow: none;
     }
     .pulse-bars.is-hovering .pbar[data-dist="1"] {
-      opacity: 0.76;
+      opacity: 0.78;
       filter: saturate(0.86);
-      transform: scaleY(1.11);
+      transform: scaleY(1.12);
     }
     .pulse-bars.is-hovering .pbar[data-dist="2"] {
-      opacity: 0.56;
-      filter: saturate(0.64);
+      opacity: 0.58;
+      filter: saturate(0.66);
       transform: scaleY(1.05);
     }
     .pulse-bars.is-hovering .pbar[data-dist="3"] {
-      opacity: 0.40;
+      opacity: 0.42;
       filter: saturate(0.48);
       transform: scaleY(1.01);
     }
     .pulse-bars.is-hovering .pbar[data-dist="far"] {
-      opacity: 0.24;
+      opacity: 0.26;
       filter: saturate(0.32);
       transform: scaleY(1);
     }
@@ -1160,9 +1180,9 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 8px;
-      flex-wrap: nowrap;
-      padding-top: 10px;
+      gap: 8px 10px;
+      flex-wrap: wrap;
+      padding-top: 8px;
       border-top: 1px solid var(--border);
     }
     .site-bento-sub {
@@ -1174,6 +1194,101 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    /* 未打开 / 已暂停站点：紧凑单行轻卡片 */
+    .site-bento-card.is-compact {
+      padding: 10px 14px;
+      border-radius: 13px;
+      gap: 0;
+    }
+    .compact-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .compact-identity {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .compact-identity .site-favicon {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+    }
+    .compact-name {
+      font-family: var(--font-serif);
+      font-size: 14.5px;
+      font-weight: 600;
+      line-height: 1.25;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      max-width: 170px;
+    }
+    .state-paused .compact-name { color: var(--ink-muted); }
+    .state-paused .compact-identity .site-favicon { filter: grayscale(0.8); }
+    .compact-identity .halo-dot {
+      width: 10px;
+      height: 10px;
+    }
+    .compact-identity .halo-dot::after {
+      width: 5px;
+      height: 5px;
+    }
+    .compact-identity .soft-tag {
+      padding: 1px 6px;
+      font-size: 10.5px;
+      flex-shrink: 0;
+    }
+    .compact-identity .env-tag {
+      flex-shrink: 0;
+    }
+    .compact-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .action-capsule-compact {
+      padding: 2px 3px;
+      gap: 1px;
+    }
+    .action-capsule-compact .cap-btn-icon {
+      padding: 3px 4px;
+    }
+    .cap-vsep {
+      width: 1px;
+      height: 11px;
+      background: var(--border-strong);
+      margin: 0 1px;
+      opacity: 0.7;
+      flex-shrink: 0;
+    }
+    .ios-switch.is-compact { gap: 0; }
+    .ios-switch.is-compact .ios-track {
+      width: 32px;
+      height: 18px;
+    }
+    .ios-switch.is-compact .ios-track::after {
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+    }
+    .ios-switch.is-compact input:checked + .ios-track::after {
+      transform: translateX(14px);
+    }
+    @media (max-width: 480px) {
+      .compact-name { max-width: 120px; }
+      .pulse-label { display: none; }
     }
 
     /* 通知诊断条 */
@@ -2133,6 +2248,68 @@
       fill: currentColor;
       flex-shrink: 0;
     }
+
+    /* 删除站点确认弹窗（支持同步撤销域名权限） */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(28, 25, 23, 0.44);
+      backdrop-filter: blur(4px);
+    }
+    .modal-backdrop.show {
+      display: flex;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: 0 18px 48px rgba(28, 25, 23, 0.22);
+      padding: 20px 22px 18px;
+      color: var(--ink);
+    }
+    .modal-title {
+      font-family: var(--font-serif);
+      font-size: 17px;
+      font-weight: 600;
+      margin: 0 0 8px;
+      color: var(--ink);
+    }
+    .modal-desc {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--ink-secondary);
+      margin: 0 0 14px;
+    }
+    .modal-opt-box {
+      padding: 11px 13px;
+      border-radius: 11px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .modal-opt-box .inline-check {
+      margin: 0;
+      font-size: 13px;
+      color: var(--ink);
+    }
+    .modal-opt-hint {
+      margin-top: 6px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--ink-muted);
+    }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
   </style>
 </head>
 <body>
@@ -2208,7 +2385,7 @@
         <div class="section-title">
           <span>守护站点</span>
           <span id="overviewSiteCountBadge" class="section-count">0</span>
-          <span class="drag-hint">· 支持拖动卡片调整顺序</span>
+          <span class="drag-hint">· 可在展开或折叠组内拖动排序</span>
         </div>
         <div class="site-actions">
           <div class="batch-group" role="group" aria-label="批量启停">
@@ -2601,7 +2778,7 @@
         <div style="margin-bottom:12px;">
           <label class="inline-check">
             <input id="chkSanitizeExport" type="checkbox" checked />
-            <span>导出时自动脱敏（清空所有 Token / 签名 / 用户 ID / 加密载荷，适合分享给同事）</span>
+            <span>导出时自动脱敏（清空网站启动地址、接口路径、请求体与请求头中的 Token / 签名 / 用户 ID / 加密载荷）</span>
           </label>
         </div>
         <div class="import-mode-bar">
@@ -2675,6 +2852,25 @@
         <span style="margin-left:10px;opacity:0.75;">快捷键：1–5 切页 · ⌘/Ctrl+S 保存</span>
       </div>
     </footer>
+  </div>
+
+  <!-- 删除站点确认弹窗 -->
+  <div id="deleteSiteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-card">
+      <h3 id="deleteModalTitle" class="modal-title">确认删除保活网站</h3>
+      <p id="deleteModalDesc" class="modal-desc"></p>
+      <div class="modal-opt-box">
+        <label class="inline-check">
+          <input id="chkDeleteRevokePerm" type="checkbox" checked />
+          <span>同时撤销该域名的浏览器访问权限（推荐）</span>
+        </label>
+        <div id="deleteRevokeHint" class="modal-opt-hint">撤销后本扩展将不再能访问该域名，后续重新添加时可再次授权。</div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelDeleteModal">取消</button>
+        <button type="button" id="btnConfirmDeleteModal" class="danger">确认删除</button>
+      </div>
+    </div>
   </div>
 
   <!-- #12 底部居中磨砂悬浮 Toast -->

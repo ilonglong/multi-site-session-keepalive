@@ -1,5 +1,107 @@
 const $ = (id) => document.getElementById(id);
 
+const POPUP_SENSITIVE_KEY_RE = /(token|csrf|xsrf|auth|ticket|session|sid|signature|sig|sign|nonce|pageid|contextid|kdservice|access_token|id_token|jwt|cookie|secret|apikey|api_key|access_key|secret_key|password|passwd|pwd|credential|user|uid|member|account|openid|unionid|traceid|trace_id|enterprise|tenant|hint)/i;
+const POPUP_OPAQUE_SECRET_RE = /^(Bearer\s+\S+|Basic\s+\S+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9+/=_-]{64,})$/i;
+
+function sanitizePopupUrl(rawUrl) {
+  const input = String(rawUrl || '').trim();
+  if (!input) return '';
+  const isAbsolute = /^https?:\/\//i.test(input);
+  try {
+    const u = isAbsolute ? new URL(input) : new URL(input, 'https://placeholder.local');
+    let changed = false;
+    if (u.username) { u.username = '***'; changed = true; }
+    if (u.password) { u.password = '***'; changed = true; }
+    for (const [k, v] of Array.from(u.searchParams.entries())) {
+      const tv = String(v || '').trim();
+      if (tv && (POPUP_SENSITIVE_KEY_RE.test(k) || POPUP_OPAQUE_SECRET_RE.test(tv))) {
+        u.searchParams.set(k, '***');
+        changed = true;
+      }
+    }
+    let cleanHash = u.hash;
+    if (u.hash && u.hash.length > 1) {
+      const body = u.hash.slice(1);
+      const qIdx = body.indexOf('?');
+      if (qIdx >= 0) {
+        const params = new URLSearchParams(body.slice(qIdx + 1));
+        let hc = false;
+        for (const [k, v] of Array.from(params.entries())) {
+          const tv = String(v || '').trim();
+          if (tv && (POPUP_SENSITIVE_KEY_RE.test(k) || POPUP_OPAQUE_SECRET_RE.test(tv))) {
+            params.set(k, '***');
+            hc = true;
+          }
+        }
+        if (hc) { cleanHash = `#${body.slice(0, qIdx)}?${params.toString()}`; changed = true; }
+      } else if (body.includes('=')) {
+        const params = new URLSearchParams(body);
+        let hc = false;
+        for (const [k, v] of Array.from(params.entries())) {
+          const tv = String(v || '').trim();
+          if (tv && (POPUP_SENSITIVE_KEY_RE.test(k) || POPUP_OPAQUE_SECRET_RE.test(tv))) {
+            params.set(k, '***');
+            hc = true;
+          }
+        }
+        if (hc) { cleanHash = `#${params.toString()}`; changed = true; }
+      } else if (POPUP_OPAQUE_SECRET_RE.test(body.trim())) {
+        cleanHash = '#***';
+        changed = true;
+      }
+    }
+    if (!changed) return input;
+    if (isAbsolute) {
+      const auth = (u.username || u.password) ? `${u.username}${u.password ? `:${u.password}` : ''}@` : '';
+      const pathPart = (u.pathname === '/' && !u.search && !cleanHash) ? '' : `${u.pathname}${u.search}${cleanHash}`;
+      return `${u.protocol}//${auth}${u.host}${pathPart}`;
+    }
+    return `${u.pathname}${u.search}${cleanHash}`;
+  } catch {
+    return input.replace(/([?&#][^=&#]*?(?:token|csrf|xsrf|auth|ticket|session|sid|sign|nonce|pageid|contextid|kdservice|jwt|cookie|secret|key|pass|pwd|uid|user|account|openid|unionid)[^=&#]*=)[^&#]*/gi, '$1***');
+  }
+}
+
+let popupToastTimer = null;
+function showPopupToast(text, type = 'ok') {
+  const el = $('popupToast');
+  if (!el) return;
+  el.textContent = text;
+  el.className = `popup-toast show toast-${type}`;
+  if (popupToastTimer) clearTimeout(popupToastTimer);
+  popupToastTimer = setTimeout(() => {
+    el.classList.remove('show');
+  }, 4200);
+}
+
+function formatPopupManualPingFeedback(resp) {
+  const summary = resp && resp.summary;
+  if (!summary) {
+    return { text: '手动保活未返回执行结果，请查看日志', type: 'warn' };
+  }
+  if (summary.busy) {
+    return { text: '后台保活正在执行中，请稍后再试', type: 'warn' };
+  }
+  if (summary.total === 0) {
+    if (summary.noOpenTabs) {
+      return { text: `未检测到已打开的保活站点页签（跳过 ${summary.skipped} 个）`, type: 'warn' };
+    }
+    return { text: `没有可执行的已启用站点（跳过 ${summary.skipped} 个）`, type: 'warn' };
+  }
+  const parts = [];
+  if (summary.success > 0) parts.push(`成功 ${summary.success}`);
+  if (summary.expired > 0) parts.push(`失效 ${summary.expired}`);
+  if (summary.failed > 0) parts.push(`失败 ${summary.failed}`);
+  if (summary.skipped > 0) parts.push(`跳过 ${summary.skipped}`);
+  if (summary.failed === 0 && summary.expired === 0) {
+    return { text: `手动保活完成：${parts.join(' · ')}`, type: 'ok' };
+  }
+  if (summary.success > 0) {
+    return { text: `手动保活部分异常：${parts.join(' · ')}`, type: 'warn' };
+  }
+  return { text: `手动保活未成功：${parts.join(' · ')}`, type: 'err' };
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -134,6 +236,8 @@ document.addEventListener('error', (e) => {
   if (wrap) wrap.classList.add('is-fallback');
 }, true);
 
+const PULSE_DISPLAY_COUNT = 10;
+
 function renderPopupPulseBars(activeItem) {
   const card = $('popupPulseCard');
   const barsEl = $('popupPulseBars');
@@ -147,13 +251,13 @@ function renderPopupPulseBars(activeItem) {
   }
 
   card.classList.remove('hidden');
-  const list = Array.isArray(activeItem.recentPulses) ? activeItem.recentPulses.slice(-16) : [];
-  const padCount = Math.max(0, 16 - list.length);
-  const maxMs = Math.max(240, ...list.map((p) => (p && p.ok && p.ms > 0 ? p.ms : 0)));
+  const list = Array.isArray(activeItem.recentPulses) ? activeItem.recentPulses.slice(-PULSE_DISPLAY_COUNT) : [];
+  const padCount = Math.max(0, PULSE_DISPLAY_COUNT - list.length);
+  const maxMs = Math.max(400, ...list.map((p) => (p && p.ok && p.ms > 0 ? p.ms : 0)));
   const bars = [];
 
   for (let i = 0; i < padCount; i++) {
-    bars.push('<span class="pbar" style="--bar-h:26%;" data-spark-kind="empty" data-spark-tip="暂无记录"></span>');
+    bars.push('<span class="pbar" style="--bar-h:24%;" data-spark-kind="empty" data-spark-tip="暂无记录"></span>');
   }
   for (const p of list) {
     const cls = p.ok ? 'pbar-ok' : (p.expired ? 'pbar-exp' : 'pbar-warn');
@@ -161,11 +265,11 @@ function renderPopupPulseBars(activeItem) {
     const stText = p.ok ? '保活成功' : (p.expired ? '会话失效' : '请求异常');
     const msText = p.ms > 0 ? ` · ${p.ms}ms` : '';
     const tip = `${fmtLogTime({ ts: p.ts })} · ${stText}${msText}`;
-    let pct = 52;
+    let pct = 50;
     if (!p.ok) {
-      pct = 88;
+      pct = 92;
     } else if (p.ms > 0) {
-      pct = Math.round(38 + Math.min(1, p.ms / maxMs) * 62);
+      pct = Math.round(32 + Math.min(1, Math.pow(p.ms / maxMs, 0.35)) * 68);
     }
     bars.push(`<span class="pbar ${cls}" style="--bar-h:${pct}%;" data-spark-kind="${kind}" data-spark-tip="${escapeHtml(tip)}"></span>`);
   }
@@ -175,7 +279,7 @@ function renderPopupPulseBars(activeItem) {
     const ok = activeItem.dailySuccess || 0;
     const total = ok + (activeItem.dailyFail || 0);
     const rate = total > 0 ? `${Math.round((ok / total) * 100)}%` : '--';
-    statEl.textContent = `今日 ${ok}次 · ${rate}`;
+    statEl.textContent = `今日成功 ${ok} 次 · 成功率 ${rate}`;
   }
 }
 
@@ -247,9 +351,10 @@ function renderSitesAndLogContext() {
       const isSelected = selectedLogSiteId === s.id;
       const canOpen = !!(s.siteUrl || item.tabCount > 0);
       const openBtnClass = item.tabCount === 0 && canOpen ? 'xs soft-sage' : 'xs';
+      const safeSiteDisplay = sanitizePopupUrl(s.siteUrl || s.domain) || s.domain;
       const openTitle = !canOpen
         ? '通配符域名无固定入口地址'
-        : (item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${s.siteUrl || s.domain}`);
+        : (item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${safeSiteDisplay}`);
 
       return `<div class="site-row ${rowStateClass} ${isSelected ? 'selected' : ''}" draggable="true" data-select-site="${escapeHtml(s.id)}" title="点击查看日志 · 按住拖动调整排序">
         ${renderPopupFaviconHtml(s, item.favIconUrl, dotClass)}
@@ -257,7 +362,7 @@ function renderSitesAndLogContext() {
           <div class="site-name-line">
             <span class="site-name">${escapeHtml(s.name)}</span>
             ${renderEnvPillHtml(s.envTag)}
-            <span class="site-domain" title="${escapeHtml(s.siteUrl || s.domain)}">${escapeHtml(s.domain)}</span>
+            <span class="site-domain" title="${escapeHtml(safeSiteDisplay)}">${escapeHtml(s.domain)}</span>
           </div>
           <div class="site-meta">${statusText} · 操作：${fmtAgo(item.lastActivity)} · 续期：${fmtAgo(item.lastSuccess)}</div>
         </div>
@@ -302,9 +407,12 @@ async function refreshUI() {
   lastData = data;
   const { sites, siteSummaries, sniffer, inQuietHours } = data;
   const enabledCount = (sites || []).filter((s) => s.enabled).length;
+  const openEnabledItems = (siteSummaries || []).filter((x) => x.site && x.site.enabled && x.tabCount > 0);
+  const guardedCount = openEnabledItems.filter((x) => !x.expired && x.failures === 0 && x.hasPermission !== false).length;
 
   const sniffing = sniffer && sniffer.activeUntil > Date.now();
   const badge = $('statusBadge');
+  badge.title = '';
   if (sniffing) {
     badge.textContent = '探测中';
     badge.className = 'badge badge-scan';
@@ -314,12 +422,21 @@ async function refreshUI() {
   } else if (inQuietHours) {
     badge.textContent = '静默中';
     badge.className = 'badge badge-quiet';
-  } else if (enabledCount === sites.length) {
+  } else if (guardedCount === sites.length) {
     badge.textContent = '全部守护';
     badge.className = 'badge badge-on';
-  } else {
-    badge.textContent = `守护 ${enabledCount}/${sites.length}`;
+  } else if (guardedCount > 0) {
+    badge.textContent = `守护 ${guardedCount}/${sites.length}`;
+    badge.title = `已启用 ${enabledCount}/${sites.length}，其中 ${guardedCount} 个已打开站点正在正常守护`;
     badge.className = 'badge badge-on';
+  } else if (openEnabledItems.length === 0) {
+    badge.textContent = '待命中';
+    badge.title = `已启用 ${enabledCount}/${sites.length}，当前无已打开的启用站点`;
+    badge.className = 'badge badge-quiet';
+  } else {
+    badge.textContent = `需关注 ${openEnabledItems.length}`;
+    badge.title = `已打开的 ${openEnabledItems.length} 个启用站点存在失效、重试或待授权状态`;
+    badge.className = 'badge badge-quiet';
   }
   $('btnEnableAll').disabled = !sites || sites.length === 0 || enabledCount === sites.length;
   $('btnDisableAll').disabled = !sites || sites.length === 0 || enabledCount === 0;
@@ -460,10 +577,12 @@ $('btnPopupOpenExpired').addEventListener('click', async () => {
 $('btnManualAll').addEventListener('click', async () => {
   $('btnManualAll').disabled = true;
   $('btnManualAll').textContent = '执行中...';
-  await chrome.runtime.sendMessage({ type: 'MANUAL_PING' });
+  const resp = await chrome.runtime.sendMessage({ type: 'MANUAL_PING' }).catch(() => null);
   $('btnManualAll').disabled = false;
   $('btnManualAll').textContent = '全部手动保活';
   await refreshUI();
+  const fb = formatPopupManualPingFeedback(resp);
+  showPopupToast(fb.text, fb.type);
 });
 
 $('btnEnableAll').addEventListener('click', async () => {
