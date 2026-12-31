@@ -3629,7 +3629,7 @@ $('btnExportAll').addEventListener('click', () => {
         return cleaned;
       })
     : selectedSites;
-  const manifestVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '2.9.0';
+  const manifestVer = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '3.0.0';
   const bundle = {
     version: manifestVer,
     author: 'Juno',

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "zh_CN",
   "name": "__MSG_extensionName__",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "author": "Juno",
   "description": "__MSG_extensionDescription__",
   "icons": {
