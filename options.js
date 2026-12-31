@@ -608,18 +608,30 @@ function renderEnvTagHtml(tag) {
   return `<span class="env-tag ${cls}">${escapeHtml(t)}</span>`;
 }
 
+function syncSiteEnabledSwitchUI() {
+  const on = $('sEnabled') ? $('sEnabled').checked : false;
+  const label = $('sEnabledLabel');
+  const pill = $('sEnabledPill');
+  if (label) label.textContent = on ? '已开启' : '已暂停';
+  if (pill) pill.classList.toggle('is-on', on);
+}
+
 function updateAdvSummary() {
   const parts = [];
-  const idleMin = Number($('sIdleMin').value) || 8;
   const pokeFrontend = $('sPokeFrontend').checked;
   const autoSyncToken = $('sAutoSyncToken').checked;
   const method = $('sMethod').value;
+  const rawEp = ($('sEndpoint').value || '').trim();
+  const safeEp = sanitizeUrlUnified(rawEp, { mode: 'display' }) || rawEp;
   const body = ($('sPostBody').value || '').trim();
   const hdrs = ($('sCustomHeaders').value || '').trim();
   const extraKw = ($('sExpiredKeywords').value || '').trim();
   const okKw = ($('sSuccessKeywords').value || '').trim();
 
-  if (idleMin !== 8) parts.push(`闲置 ${idleMin} 分钟`);
+  if (safeEp) {
+    const shortEp = safeEp.length > 26 ? `${safeEp.slice(0, 26)}…` : safeEp;
+    parts.push(`${method} ${shortEp}`);
+  }
   if (!pokeFrontend) parts.push('关前端信号');
   if (!autoSyncToken) parts.push('关 Token 自愈');
   if (method === 'POST' && body && body !== '{}') parts.push(`POST 体 ${body.length} 字符`);
@@ -1239,6 +1251,7 @@ function populateSiteForm(site, isNew = false) {
 
   toggleSitePostFields();
   checkSiteIntervalWarn();
+  syncSiteEnabledSwitchUI();
   updateAdvSummary();
   updateDirtyUI();
 }
@@ -1645,7 +1658,10 @@ $('btnEnableAll').addEventListener('click', async () => {
   await loadAll(false);
   if (!isNewDraftSite && !siteFormDirty && currentData) {
     const s = currentData.sites.find((x) => x.id === editingSiteId);
-    if (s) $('sEnabled').checked = s.enabled;
+    if (s) {
+      $('sEnabled').checked = s.enabled;
+      syncSiteEnabledSwitchUI();
+    }
   }
   setToast('已全部开启保活', 'ok');
 });
@@ -1655,7 +1671,10 @@ $('btnDisableAll').addEventListener('click', async () => {
   await loadAll(false);
   if (!isNewDraftSite && !siteFormDirty && currentData) {
     const s = currentData.sites.find((x) => x.id === editingSiteId);
-    if (s) $('sEnabled').checked = s.enabled;
+    if (s) {
+      $('sEnabled').checked = s.enabled;
+      syncSiteEnabledSwitchUI();
+    }
   }
   setToast('已全部暂停保活', 'ok');
 });
@@ -1918,6 +1937,7 @@ $('overviewGrid').addEventListener('change', async (e) => {
   await loadAll(false);
   if (editingSiteId === id && !siteFormDirty) {
     $('sEnabled').checked = sw.checked;
+    syncSiteEnabledSwitchUI();
   }
 });
 
@@ -2028,7 +2048,8 @@ $('sMethod').addEventListener('change', () => {
   toggleSitePostFields();
   updateAdvSummary();
 });
-['sIdleMin', 'sPokeFrontend', 'sAutoSyncToken'].forEach((id) => {
+$('sEnabled').addEventListener('change', syncSiteEnabledSwitchUI);
+['sEndpoint', 'sPokeFrontend', 'sAutoSyncToken'].forEach((id) => {
   $(id).addEventListener('input', updateAdvSummary);
   $(id).addEventListener('change', updateAdvSummary);
 });
@@ -2721,14 +2742,6 @@ const WIZARD_PRESETS = [
     desc: '离开 8 分钟后介入，每 10 分钟保活一次。适合 30–60 分钟超时的 ERP / OA。'
   },
   {
-    id: 'frequent',
-    name: '短超时系统',
-    badge: '',
-    idleMin: 5,
-    intervalMin: 5,
-    desc: '离开 5 分钟后介入，每 5 分钟保活一次。适合 15–20 分钟即掉线的严格系统。'
-  },
-  {
     id: 'light',
     name: '轻量低扰',
     badge: '',
@@ -3319,12 +3332,16 @@ function renderWizard() {
               <div class="wiz-preset-desc">${escapeHtml(p.desc)}</div>
             </div>`;
           }).join('')}
-          <div class="wiz-preset-card ${isCustom ? 'selected' : ''}" data-wiz-preset="custom" role="button" tabindex="0">
+          <div class="wiz-preset-card is-custom-card ${isCustom ? 'selected' : ''}" data-wiz-preset="custom" role="button" tabindex="0">
             <div class="wiz-preset-head">
-              <span>自定义</span>
+              <span style="display:inline-flex;align-items:center;gap:5px;">
+                <svg class="ic ic-xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2"/></svg>
+                <span>自定义</span>
+              </span>
+              <span class="wiz-custom-pill">自由调节</span>
             </div>
             <div id="wizCustomRatePreview" class="wiz-preset-rate">闲置 ${customIdleVal}m · 每 ${customIntervalVal}m</div>
-            <div class="wiz-preset-desc">自由设定闲置多久后介入与每次保活间隔（1–120 分钟）。</div>
+            <div class="wiz-preset-desc">按系统超时规律自由填写闲置阈值与保活间隔（1–120 分钟）。</div>
           </div>
         </div>
 

@@ -1492,7 +1492,7 @@
       bottom: calc(100% + 9px);
       left: 50%;
       transform: translateX(-50%);
-      width: 268px;
+      width: min(268px, calc(100vw - 44px));
       padding: 9px 12px;
       border-radius: 10px;
       background: var(--ink);
@@ -1526,6 +1526,20 @@
     }
     .help-tip.tip-left::after { left: -8px; transform: none; }
     .help-tip.tip-right::after { left: auto; right: -8px; transform: none; }
+    @media (max-width: 760px) {
+      .label-row { position: relative; }
+      .label-row .help-tip { position: static; }
+      .label-row .help-tip::after,
+      .label-row .help-tip.tip-left::after,
+      .label-row .help-tip.tip-right::after {
+        left: 0;
+        right: auto;
+        transform: none;
+        width: auto;
+        max-width: min(320px, 100%);
+      }
+      .label-row .help-tip::before { display: none; }
+    }
     .help-tip:hover::after, .help-tip:hover::before,
     .help-tip:focus::after, .help-tip:focus::before {
       opacity: 1;
@@ -1580,15 +1594,19 @@
 
     /* 页签 2：左右分栏站点管理 */
     .split-layout { display: grid; grid-template-columns: 256px 1fr; gap: 16px; align-items: start; }
-    @media (max-width: 780px) { .split-layout { grid-template-columns: 1fr; } }
     .site-sidebar {
       position: sticky;
       top: 18px;
+      z-index: 2;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 18px;
       padding: 14px;
       box-shadow: var(--shadow-card);
+    }
+    @media (max-width: 780px) {
+      .split-layout { grid-template-columns: 1fr; }
+      .site-sidebar { position: static; top: auto; }
     }
     .sticky-site-bar {
       position: sticky;
@@ -2207,6 +2225,36 @@
     }
     .ios-switch input:checked ~ .ios-label {
       color: var(--sage);
+    }
+    .editor-enable-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px 4px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-canvas);
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .editor-enable-pill.is-on {
+      border-color: var(--sage-border);
+      background: var(--sage-soft);
+    }
+    .editor-enable-pill .ios-track {
+      width: 32px;
+      height: 18px;
+    }
+    .editor-enable-pill .ios-track::after {
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+    }
+    .editor-enable-pill input:checked + .ios-track::after {
+      transform: translateX(14px);
+    }
+    .editor-enable-pill .ios-label {
+      min-width: 36px;
+      font-size: 11.5px;
     }
 
     /* 后台自动同步 Token 提示条 */
@@ -2869,11 +2917,43 @@
     }
     .wiz-preset-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px;
     }
     @media (max-width: 620px) {
       .wiz-preset-grid { grid-template-columns: 1fr; }
+    }
+    .wiz-preset-card.is-custom-card {
+      border: 1.5px dashed var(--border-strong);
+      background: var(--bg-canvas);
+    }
+    .wiz-preset-card.is-custom-card:hover {
+      border-color: var(--terracotta);
+      background: var(--terracotta-soft);
+    }
+    .wiz-preset-card.is-custom-card .wiz-preset-rate {
+      color: var(--terracotta);
+    }
+    .wiz-preset-card.is-custom-card.selected {
+      border: 1.5px solid var(--sage);
+      background: var(--sage-soft);
+    }
+    .wiz-preset-card.is-custom-card.selected .wiz-preset-rate {
+      color: var(--sage);
+    }
+    .wiz-custom-pill {
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: var(--bg-track);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border-strong);
+    }
+    .wiz-preset-card.is-custom-card.selected .wiz-custom-pill {
+      background: var(--surface);
+      color: var(--sage);
+      border-color: var(--sage-border);
     }
     .wiz-custom-timing-panel {
       margin-top: 10px;
@@ -3129,7 +3209,12 @@
               </span>
               <span id="siteEditorTitle">网站配置</span>
             </span>
-            <div class="btn-row">
+            <div class="btn-row" style="align-items:center;">
+              <label id="sEnabledPill" class="ios-switch editor-enable-pill" title="切换该网站自动保活启停（保存后生效）">
+                <input id="sEnabled" type="checkbox" aria-label="启用此网站自动保活" />
+                <span class="ios-track"></span>
+                <span id="sEnabledLabel" class="ios-label">已开启</span>
+              </label>
               <button id="btnGoSniffSite" class="sm">去探测此网站接口</button>
               <button id="btnDeleteSite" class="sm danger">删除此网站</button>
             </div>
@@ -3170,21 +3255,18 @@
             </div>
           </div>
 
-          <div class="switch-grid">
-            <label class="switch-item" style="grid-column: 1 / -1;">
-              <input id="sEnabled" type="checkbox" />
-              <div>
-                <strong>启用此网站自动保活</strong>
-                <span>关闭后仅暂停该网站，不影响其他网站。</span>
+          <div class="grid-3">
+            <div class="field">
+              <div class="label-row">
+                <label for="sIdleMin">闲置触发阈值（分钟）</label>
+                <span class="help-tip tip-left" tabindex="0" data-tip="你连续多久没有在该网站点击、输入或滚动页面后，扩展才开始介入保活。例如设为 8 分钟：你正常操作时不打扰；切走页签或停止操作满 8 分钟后自动开始保活。">?</span>
               </div>
-            </label>
-          </div>
-
-          <div class="grid-2">
+              <input id="sIdleMin" type="number" min="1" max="120" />
+            </div>
             <div class="field">
               <div class="label-row">
                 <label for="sIntervalMin">保活执行间隔（分钟）</label>
-                <span class="help-tip tip-left" tabindex="0" data-tip="进入保活状态后，每隔多少分钟向该网站发送一次轻量只读请求来续期会话。若网站 60 分钟超时，建议设为 10～15 分钟（每小时仅请求 4～6 次，既稳妥又低负载）。">?</span>
+                <span class="help-tip" tabindex="0" data-tip="进入保活状态后，每隔多少分钟向该网站发送一次轻量只读请求来续期会话。若网站 60 分钟超时，建议设为 10～15 分钟（每小时仅请求 4～6 次，既稳妥又低负载）。">?</span>
               </div>
               <input id="sIntervalMin" type="number" min="1" max="120" />
               <div id="sIntervalWarn" class="warn-inline">⚠️ 小于 3 分钟仅建议短时测试，日常建议 10~15 分钟。</div>
@@ -3203,37 +3285,23 @@
             </div>
           </div>
 
-          <div class="grid-2">
-            <div class="field">
-              <label for="sMethod">保活请求方法</label>
-              <select id="sMethod">
-                <option value="GET">GET</option>
-                <option value="POST">POST</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="sEndpoint">保活只读接口路径（相对路径，以 / 开头）</label>
-              <input id="sEndpoint" type="text" placeholder="/api/user/heartbeat 或 /api/session/ping" />
-            </div>
-          </div>
-
           <details id="sAdvancedBox" class="adv-details">
             <summary>
-              <span>进阶保活与请求参数（闲置阈值 / Token 自愈 / 请求体 / 关键字）</span>
+              <span>高级接口与保活参数（请求方法 / 接口路径 / Token 自愈 / 请求体 / 关键字）</span>
               <span id="advSummaryMeta" class="adv-summary-meta">默认参数</span>
             </summary>
             <div class="adv-details-body">
               <div class="grid-2" style="margin-top:10px;">
                 <div class="field" style="margin-bottom:10px;">
-                  <div class="label-row">
-                    <label for="sIdleMin">闲置触发阈值（分钟）</label>
-                    <span class="help-tip tip-left" tabindex="0" data-tip="你连续多久没有在该网站点击、输入或滚动页面后，扩展才开始介入保活。例如设为 8 分钟：你正常操作时不打扰；切走页签或停止操作满 8 分钟后自动开始保活。">?</span>
-                  </div>
-                  <input id="sIdleMin" type="number" min="1" max="120" />
+                  <label for="sMethod">保活请求方法</label>
+                  <select id="sMethod">
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                  </select>
                 </div>
                 <div class="field" style="margin-bottom:10px;">
-                  <label for="sContentType">Content-Type（仅 POST 生效）</label>
-                  <input id="sContentType" type="text" placeholder="application/json; charset=UTF-8" />
+                  <label for="sEndpoint">保活只读接口路径（相对路径，以 / 开头）</label>
+                  <input id="sEndpoint" type="text" placeholder="/api/user/heartbeat 或 /api/session/ping" />
                 </div>
               </div>
 
@@ -3255,6 +3323,11 @@
                     <span>自动追踪新 Token，校验通过后静默更新并保存。</span>
                   </div>
                 </label>
+              </div>
+
+              <div class="field">
+                <label for="sContentType">Content-Type（仅 POST 生效）</label>
+                <input id="sContentType" type="text" placeholder="application/json; charset=UTF-8" />
               </div>
 
               <div class="field" id="sPostBodyWrap">
