@@ -2869,11 +2869,18 @@
     }
     .wiz-preset-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
     }
     @media (max-width: 620px) {
       .wiz-preset-grid { grid-template-columns: 1fr; }
+    }
+    .wiz-custom-timing-panel {
+      margin-top: 10px;
+      padding: 12px 14px;
+      border-radius: 13px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--sage-border);
     }
     .wiz-preset-card {
       padding: 13px 14px;

@@ -2763,6 +2763,9 @@ const wizState = {
   manualPath: '/api/user/heartbeat',
   manualTestMsg: null, // { ok, text }
   presetId: 'standard',
+  customIdleMin: 8,
+  customIntervalMin: 10,
+  customTimingTouched: false,
   notifyMode: 'inherit',
   saving: false,
   savedSite: null
@@ -2957,6 +2960,16 @@ function buildWizardCandidateSiteCfg(cand) {
     expiredKeywords: '',
     successKeywords: ''
   };
+}
+
+function getWizardActiveTiming() {
+  if (wizState.presetId === 'custom') {
+    const idleMin = Math.max(1, Math.min(120, Math.round(Number(wizState.customIdleMin) || 8)));
+    const intervalMin = Math.max(1, Math.min(120, Math.round(Number(wizState.customIntervalMin) || 10)));
+    return { name: '自定义', idleMin, intervalMin };
+  }
+  const preset = WIZARD_PRESETS.find((p) => p.id === wizState.presetId) || WIZARD_PRESETS[0];
+  return { name: preset.name, idleMin: preset.idleMin, intervalMin: preset.intervalMin };
 }
 
 function getWizardChosenEndpointSummary() {
@@ -3287,10 +3300,13 @@ function renderWizard() {
 
     const chosen = getWizardChosenEndpointSummary();
     const safeEndpoint = sanitizeUrlUnified(chosen.endpointPath, { mode: 'display' }) || chosen.endpointPath;
+    const isCustom = wizState.presetId === 'custom';
+    const customIdleVal = Math.max(1, Math.min(120, Math.round(Number(wizState.customIdleMin) || 8)));
+    const customIntervalVal = Math.max(1, Math.min(120, Math.round(Number(wizState.customIntervalMin) || 10)));
 
     bodyEl.innerHTML = `<div class="wiz-section-gap">
       <div>
-        <div style="font-size:12px;font-weight:600;color:var(--ink-secondary);margin-bottom:8px;">保活频率预设</div>
+        <div style="font-size:12px;font-weight:600;color:var(--ink-secondary);margin-bottom:8px;">保活频率（可选择预设或自定义分钟数）</div>
         <div class="wiz-preset-grid">
           ${WIZARD_PRESETS.map((p) => {
             const active = wizState.presetId === p.id;
@@ -3303,7 +3319,30 @@ function renderWizard() {
               <div class="wiz-preset-desc">${escapeHtml(p.desc)}</div>
             </div>`;
           }).join('')}
+          <div class="wiz-preset-card ${isCustom ? 'selected' : ''}" data-wiz-preset="custom" role="button" tabindex="0">
+            <div class="wiz-preset-head">
+              <span>自定义</span>
+            </div>
+            <div id="wizCustomRatePreview" class="wiz-preset-rate">闲置 ${customIdleVal}m · 每 ${customIntervalVal}m</div>
+            <div class="wiz-preset-desc">自由设定闲置多久后介入与每次保活间隔（1–120 分钟）。</div>
+          </div>
         </div>
+
+        ${isCustom ? `
+          <div class="wiz-custom-timing-panel">
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:0;">
+                <label for="wizCustomIdle">闲置触发阈值（分钟）</label>
+                <input id="wizCustomIdle" type="number" min="1" max="120" value="${escapeHtml(wizState.customIdleMin)}" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="wizCustomInterval">保活执行间隔（分钟）</label>
+                <input id="wizCustomInterval" type="number" min="1" max="120" value="${escapeHtml(wizState.customIntervalMin)}" />
+              </div>
+            </div>
+            <div id="wizCustomIntervalWarn" class="warn-inline" style="display:${customIntervalVal < 3 ? 'block' : 'none'};margin-top:8px;">⚠️ 小于 3 分钟仅建议短时测试，日常建议 10~15 分钟。</div>
+          </div>
+        ` : ''}
       </div>
 
       <div>
@@ -3334,7 +3373,7 @@ function renderWizard() {
   } else {
     stopWizardCountdown();
     const s = wizState.savedSite || { name: wizState.siteName, domain: wizState.domain, idleMin: 8, intervalMin: 10 };
-    const preset = WIZARD_PRESETS.find((p) => p.id === wizState.presetId) || WIZARD_PRESETS[0];
+    const timing = getWizardActiveTiming();
     titleEl.textContent = '已开始守护';
     subEl.textContent = `${s.name}（${s.domain}）已加入常在线守护清单`;
 
@@ -3342,7 +3381,7 @@ function renderWizard() {
       <div class="wiz-done-check" aria-hidden="true">✓</div>
       <div style="font-size:16px;font-weight:700;color:var(--ink);">「${escapeHtml(s.name)}」配置完成并已启用</div>
       <div class="muted" style="margin-top:5px;">
-        策略：${escapeHtml(preset.name)}（离开 ${escapeHtml(s.idleMin)} 分钟后介入，每 ${escapeHtml(s.intervalMin)} 分钟静默保活一次）
+        策略：${escapeHtml(timing.name)}（离开 ${escapeHtml(s.idleMin)} 分钟后介入，每 ${escapeHtml(s.intervalMin)} 分钟静默保活一次）
       </div>
       <div class="wiz-done-note">
         <div style="font-weight:600;color:var(--sage);margin-bottom:4px;">验证说明</div>
@@ -3379,6 +3418,9 @@ async function openAddSiteWizard({ preselectTabId = null, preselectUrl = '' } = 
   wizState.manualPath = '/api/user/heartbeat';
   wizState.manualTestMsg = null;
   wizState.presetId = 'standard';
+  wizState.customIdleMin = 8;
+  wizState.customIntervalMin = 10;
+  wizState.customTimingTouched = false;
   wizState.notifyMode = 'inherit';
   wizState.saving = false;
   wizState.savedSite = null;
@@ -3537,7 +3579,7 @@ async function handleWizardFinish() {
   renderWizard();
 
   try {
-    const preset = WIZARD_PRESETS.find((p) => p.id === wizState.presetId) || WIZARD_PRESETS[0];
+    const timing = getWizardActiveTiming();
     const chosen = getWizardChosenEndpointSummary();
     const site = {
       id: `site_${Date.now()}`,
@@ -3548,8 +3590,8 @@ async function handleWizardFinish() {
       enabled: true,
       pokeFrontend: true,
       autoSyncToken: true,
-      idleMin: preset.idleMin,
-      intervalMin: preset.intervalMin,
+      idleMin: timing.idleMin,
+      intervalMin: timing.intervalMin,
       notifyMode: wizState.notifyMode || 'inherit',
       method: chosen.method,
       contentType: chosen.contentType,
@@ -3633,8 +3675,20 @@ $('wizBody').addEventListener('click', async (e) => {
 
   const presetCard = e.target.closest('[data-wiz-preset]');
   if (presetCard) {
-    wizState.presetId = presetCard.dataset.wizPreset;
+    const nextId = presetCard.dataset.wizPreset;
+    if (nextId !== 'custom' && !wizState.customTimingTouched) {
+      const p = WIZARD_PRESETS.find((x) => x.id === nextId);
+      if (p) {
+        wizState.customIdleMin = p.idleMin;
+        wizState.customIntervalMin = p.intervalMin;
+      }
+    }
+    wizState.presetId = nextId;
     renderWizard();
+    if (nextId === 'custom') {
+      const idleInput = $('wizCustomIdle');
+      if (idleInput) idleInput.focus();
+    }
     return;
   }
 
@@ -3730,6 +3784,17 @@ $('wizBody').addEventListener('input', (e) => {
   } else if (e.target.id === 'wizManualPath') {
     wizState.manualPath = e.target.value;
     updateWizardStep2NextBtn();
+  } else if (e.target.id === 'wizCustomIdle' || e.target.id === 'wizCustomInterval') {
+    wizState.customTimingTouched = true;
+    const rawIdle = Number($('wizCustomIdle') ? $('wizCustomIdle').value : wizState.customIdleMin);
+    const rawInterval = Number($('wizCustomInterval') ? $('wizCustomInterval').value : wizState.customIntervalMin);
+    if (Number.isFinite(rawIdle) && rawIdle > 0) wizState.customIdleMin = rawIdle;
+    if (Number.isFinite(rawInterval) && rawInterval > 0) wizState.customIntervalMin = rawInterval;
+    const timing = getWizardActiveTiming();
+    const previewEl = $('wizCustomRatePreview');
+    if (previewEl) previewEl.textContent = `闲置 ${timing.idleMin}m · 每 ${timing.intervalMin}m`;
+    const warnEl = $('wizCustomIntervalWarn');
+    if (warnEl) warnEl.style.display = timing.intervalMin < 3 ? 'block' : 'none';
   }
 });
 
