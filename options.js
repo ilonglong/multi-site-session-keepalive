@@ -2784,8 +2784,7 @@ const wizState = {
   customIdleMin: 60,
   customIntervalMin: 60,
   notifyMode: 'inherit',
-  saving: false,
-  savedSite: null
+  saving: false
 };
 
 let wizCountdownTimer = null;
@@ -3395,29 +3394,6 @@ function renderWizard() {
       <button type="button" data-wiz-action="goto-step2">← 上一步</button>
       <button type="button" class="primary" data-wiz-action="finish" ${wizState.saving ? 'disabled' : ''}>${wizState.saving ? '保存中...' : '✓ 完成并开始守护'}</button>
     `;
-  } else {
-    stopWizardCountdown();
-    const s = wizState.savedSite || { name: wizState.siteName, domain: wizState.domain, idleMin: 20, intervalMin: 20 };
-    const timing = getWizardActiveTiming();
-    titleEl.textContent = '已开始守护';
-    subEl.textContent = `${s.name}（${s.domain}）已加入常在线守护清单`;
-
-    bodyEl.innerHTML = `<div class="wiz-done-wrap">
-      <div class="wiz-done-check" aria-hidden="true">✓</div>
-      <div style="font-size:16px;font-weight:700;color:var(--ink);">「${escapeHtml(s.name)}」配置完成并已启用</div>
-      <div class="muted" style="margin-top:5px;">
-        策略：${escapeHtml(timing.name)}（离开 ${escapeHtml(s.idleMin)} 分钟后介入，每 ${escapeHtml(s.intervalMin)} 分钟静默保活一次）
-      </div>
-      <div class="wiz-done-note">
-        <div style="font-weight:600;color:var(--sage);margin-bottom:4px;">验证说明</div>
-        已完成单次接口连通检查（未见登录失效特征）。由于各业务系统服务端会话续期机制不同，建议在接下来 1 次实际闲置周期内，通过「概览」脉搏记录与网页实际在线状态确认真实续期生效。
-      </div>
-    </div>`;
-
-    footEl.innerHTML = `
-      <button type="button" data-wiz-action="add-another">+ 继续添加下一个网站</button>
-      <button type="button" class="primary" data-wiz-action="done-close">返回概览查看</button>
-    `;
   }
 }
 
@@ -3447,7 +3423,6 @@ async function openAddSiteWizard({ preselectTabId = null, preselectUrl = '' } = 
   wizState.customIntervalMin = 60;
   wizState.notifyMode = 'inherit';
   wizState.saving = false;
-  wizState.savedSite = null;
 
   if (openTabs.length > 0 && (!preselectUrl || openTabs.some((t) => t.isPreselected))) {
     wizState.inputMode = 'tabs';
@@ -3629,12 +3604,11 @@ async function handleWizardFinish() {
     const resp = await chrome.runtime.sendMessage({ type: 'SAVE_SITE', site });
     await chrome.runtime.sendMessage({ type: 'STOP_SNIFFER', clearDraft: true }).catch(() => {});
     wizState.draftSniffStarted = false;
-    wizState.savedSite = (resp && resp.site) || site;
-    wizState.step = 4;
     wizState.saving = false;
+    const saved = (resp && resp.site) || site;
+    await closeAddSiteWizard(false);
     await loadAll(false);
-    renderWizard();
-    setToast(`已添加并开启「${site.name}」自动保活`, 'ok');
+    setToast(`已添加并开启「${saved.name}」自动保活`, 'ok');
   } catch (err) {
     wizState.saving = false;
     renderWizard();
@@ -3853,11 +3827,6 @@ $('wizFooter').addEventListener('click', async (e) => {
     renderWizard();
   } else if (act === 'finish') {
     await handleWizardFinish();
-  } else if (act === 'add-another') {
-    await openAddSiteWizard();
-  } else if (act === 'done-close') {
-    await closeAddSiteWizard(false);
-    switchTab('overview', true);
   }
 });
 
