@@ -2740,19 +2740,19 @@ const WIZARD_SNIFF_KEY = '__wizard_draft__';
 const WIZARD_PRESETS = [
   {
     id: 'standard',
-    name: '标准办公',
+    name: '标准',
     badge: '推荐',
-    idleMin: 8,
-    intervalMin: 10,
-    desc: '离开 8 分钟后介入，每 10 分钟保活一次。适合 30–60 分钟超时的 ERP / OA。'
+    idleMin: 20,
+    intervalMin: 20,
+    desc: '离开 20 分钟后介入，每 20 分钟保活一次。适合常规超时的 ERP / OA 系统。'
   },
   {
     id: 'light',
     name: '轻量低扰',
     badge: '',
-    idleMin: 15,
-    intervalMin: 15,
-    desc: '离开 15 分钟后介入，每 15 分钟保活一次。尽量减少后台请求频率。'
+    idleMin: 30,
+    intervalMin: 30,
+    desc: '离开 30 分钟后介入，每 30 分钟保活一次。尽量减少后台请求频率。'
   }
 ];
 
@@ -2781,9 +2781,8 @@ const wizState = {
   manualPath: '/api/user/heartbeat',
   manualTestMsg: null, // { ok, text }
   presetId: 'standard',
-  customIdleMin: 8,
-  customIntervalMin: 10,
-  customTimingTouched: false,
+  customIdleMin: 60,
+  customIntervalMin: 60,
   notifyMode: 'inherit',
   saving: false,
   savedSite: null
@@ -2986,8 +2985,8 @@ function buildWizardCandidateSiteCfg(cand) {
 
 function getWizardActiveTiming() {
   if (wizState.presetId === 'custom') {
-    const idleMin = Math.max(1, Math.min(120, Math.round(Number(wizState.customIdleMin) || 8)));
-    const intervalMin = Math.max(1, Math.min(120, Math.round(Number(wizState.customIntervalMin) || 10)));
+    const idleMin = Math.max(1, Math.min(120, Math.round(Number(wizState.customIdleMin) || 60)));
+    const intervalMin = Math.max(1, Math.min(120, Math.round(Number(wizState.customIntervalMin) || 60)));
     return { name: '自定义', idleMin, intervalMin };
   }
   const preset = WIZARD_PRESETS.find((p) => p.id === wizState.presetId) || WIZARD_PRESETS[0];
@@ -3323,8 +3322,8 @@ function renderWizard() {
     const chosen = getWizardChosenEndpointSummary();
     const safeEndpoint = sanitizeUrlUnified(chosen.endpointPath, { mode: 'display' }) || chosen.endpointPath;
     const isCustom = wizState.presetId === 'custom';
-    const customIdleVal = Math.max(1, Math.min(120, Math.round(Number(wizState.customIdleMin) || 8)));
-    const customIntervalVal = Math.max(1, Math.min(120, Math.round(Number(wizState.customIntervalMin) || 10)));
+    const customIdleVal = Math.max(1, Math.min(120, Math.round(Number(wizState.customIdleMin) || 60)));
+    const customIntervalVal = Math.max(1, Math.min(120, Math.round(Number(wizState.customIntervalMin) || 60)));
 
     bodyEl.innerHTML = `<div class="wiz-section-gap">
       <div>
@@ -3398,7 +3397,7 @@ function renderWizard() {
     `;
   } else {
     stopWizardCountdown();
-    const s = wizState.savedSite || { name: wizState.siteName, domain: wizState.domain, idleMin: 8, intervalMin: 10 };
+    const s = wizState.savedSite || { name: wizState.siteName, domain: wizState.domain, idleMin: 20, intervalMin: 20 };
     const timing = getWizardActiveTiming();
     titleEl.textContent = '已开始守护';
     subEl.textContent = `${s.name}（${s.domain}）已加入常在线守护清单`;
@@ -3444,9 +3443,8 @@ async function openAddSiteWizard({ preselectTabId = null, preselectUrl = '' } = 
   wizState.manualPath = '/api/user/heartbeat';
   wizState.manualTestMsg = null;
   wizState.presetId = 'standard';
-  wizState.customIdleMin = 8;
-  wizState.customIntervalMin = 10;
-  wizState.customTimingTouched = false;
+  wizState.customIdleMin = 60;
+  wizState.customIntervalMin = 60;
   wizState.notifyMode = 'inherit';
   wizState.saving = false;
   wizState.savedSite = null;
@@ -3696,13 +3694,6 @@ $('wizBody').addEventListener('click', async (e) => {
   const presetCard = e.target.closest('[data-wiz-preset]');
   if (presetCard) {
     const nextId = presetCard.dataset.wizPreset;
-    if (nextId !== 'custom' && !wizState.customTimingTouched) {
-      const p = WIZARD_PRESETS.find((x) => x.id === nextId);
-      if (p) {
-        wizState.customIdleMin = p.idleMin;
-        wizState.customIntervalMin = p.intervalMin;
-      }
-    }
     wizState.presetId = nextId;
     renderWizard();
     if (nextId === 'custom') {
@@ -3808,7 +3799,6 @@ $('wizBody').addEventListener('input', (e) => {
     wizState.manualPath = e.target.value;
     updateWizardStep2NextBtn();
   } else if (e.target.id === 'wizCustomIdle' || e.target.id === 'wizCustomInterval') {
-    wizState.customTimingTouched = true;
     const rawIdle = Number($('wizCustomIdle') ? $('wizCustomIdle').value : wizState.customIdleMin);
     const rawInterval = Number($('wizCustomInterval') ? $('wizCustomInterval').value : wizState.customIntervalMin);
     if (Number.isFinite(rawIdle) && rawIdle > 0) wizState.customIdleMin = rawIdle;
