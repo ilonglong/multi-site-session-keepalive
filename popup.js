@@ -376,7 +376,7 @@ function renderSitesAndLogContext() {
       } else {
         dotClass = 'dot-ok';
         rowStateClass = '';
-        metaText = `运行中 · ${renewSuffix}`;
+        metaText = renewSuffix;
       }
 
       const isSelected = selectedLogSiteId === s.id;
@@ -718,10 +718,6 @@ $('btnQuickGuardCurrent').addEventListener('click', async () => {
 });
 
 $('btnOpenOptions').addEventListener('click', () => {
-  chrome.runtime.openOptionsPage();
-});
-
-$('btnFooterOptions').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
 });
 
