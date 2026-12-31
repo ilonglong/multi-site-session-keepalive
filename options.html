@@ -1793,8 +1793,12 @@
     .ios-switch.is-compact input:checked + .ios-track::after {
       transform: translateX(14px);
     }
+    @media (max-width: 520px) {
+      .compact-row { flex-wrap: wrap; row-gap: 8px; }
+      .compact-actions { width: 100%; justify-content: space-between; }
+    }
     @media (max-width: 480px) {
-      .compact-name { max-width: 120px; }
+      .compact-name { max-width: 140px; }
       .pulse-label { display: none; }
     }
 
@@ -4079,8 +4083,8 @@
         </svg>
       </div>
       <div class="dock-copy">
-        <div id="dragDeleteTitle" class="dock-title">拖至此区域销毁网站</div>
-        <div id="dragDeleteSub" class="dock-sub">松手后粒子消散移除 · 5 秒内可撤销</div>
+        <div id="dragDeleteTitle" class="dock-title">拖至此处移除网站</div>
+        <div id="dragDeleteSub" class="dock-sub">松手后移除网站守护，5 秒内可撤销</div>
       </div>
     </div>
   </div>

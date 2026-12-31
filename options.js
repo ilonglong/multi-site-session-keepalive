@@ -1163,6 +1163,16 @@ function renderHeaderAndOverview(data) {
         ? 'disabled title="通配符域名无固定入口地址"'
         : `title="${item.tabCount > 0 ? '切换到已打开的页签' : `打开 ${escapeHtml(safeSiteDisplay)}`}"`;
 
+      const actionCapsuleHtml = `<div class="action-capsule">
+          <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${openDisabledAttr}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
+          <span class="cap-sep">·</span>
+          <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>探测</button>
+          <span class="cap-sep">·</span>
+          <button class="cap-btn" data-ov-logs="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>日志</button>
+          <span class="cap-sep">·</span>
+          <button class="cap-btn" data-ov-edit="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑</button>
+        </div>`;
+
       card.className = `site-bento-card ${cardStateClass}${isCompact ? ' is-compact' : ''}`;
       if (isCompact) {
         const compactTitle = `${s.name} · ${fullSubTitle}`;
@@ -1176,13 +1186,7 @@ function renderHeaderAndOverview(data) {
               ${fastTag}
             </div>
             <div class="compact-actions">
-              <div class="action-capsule action-capsule-compact">
-                <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${openDisabledAttr}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
-                <span class="cap-vsep" aria-hidden="true"></span>
-                <button class="cap-btn cap-btn-icon" data-ov-sniff="${escapeHtml(s.id)}" title="探测只读接口" aria-label="探测 ${escapeHtml(s.name)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg></button>
-                <button class="cap-btn cap-btn-icon" data-ov-logs="${escapeHtml(s.id)}" title="查看日志" aria-label="查看 ${escapeHtml(s.name)} 日志"><svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></button>
-                <button class="cap-btn cap-btn-icon" data-ov-edit="${escapeHtml(s.id)}" title="编辑设置" aria-label="编辑 ${escapeHtml(s.name)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-              </div>
+              ${actionCapsuleHtml}
               <label class="ios-switch is-compact" title="${s.enabled ? '点击暂停该网站保活' : '点击开启该网站保活'}">
                 <input type="checkbox" data-ov-switch="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} aria-label="${escapeHtml(s.name)}保活开关" />
                 <span class="ios-track"></span>
@@ -1211,9 +1215,8 @@ function renderHeaderAndOverview(data) {
 
           <!-- 开启/暂停开关在卡片右上角 -->
           <label class="ios-switch" title="${s.enabled ? '点击暂停该网站保活' : '点击开启该网站保活'}">
-            <input type="checkbox" data-ov-switch="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} />
+            <input type="checkbox" data-ov-switch="${escapeHtml(s.id)}" ${s.enabled ? 'checked' : ''} aria-label="${escapeHtml(s.name)}保活开关" />
             <span class="ios-track"></span>
-            <span class="ios-label">${s.enabled ? '开启' : '暂停'}</span>
           </label>
         </div>
 
@@ -1245,15 +1248,7 @@ function renderHeaderAndOverview(data) {
             <span class="pulse-label">近 ${PULSE_DISPLAY_COUNT} 次</span>
             <div class="pulse-bars">${renderPulseBarsHtml(item.recentPulses)}</div>
           </div>
-          <div class="action-capsule">
-            <button class="cap-btn" data-ov-open="${escapeHtml(s.id)}" ${openDisabledAttr}><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>打开</button>
-            <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-sniff="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>探测</button>
-            <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-logs="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>日志</button>
-            <span class="cap-sep">·</span>
-            <button class="cap-btn" data-ov-edit="${escapeHtml(s.id)}"><svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑</button>
-          </div>
+          ${actionCapsuleHtml}
         </div>`;
     });
   }
@@ -2624,11 +2619,11 @@ function updateTrashDockState(now) {
   const subEl = $('dragDeleteSub');
   if (titleEl && subEl) {
     if (isOver) {
-      titleEl.textContent = `松手立即湮灭「${cardDrag.siteName}」`;
-      subEl.textContent = '释放后粒子消散并移除 · 5 秒内可撤销';
+      titleEl.textContent = `移除「${cardDrag.siteName}」`;
+      subEl.textContent = '松手后移除网站守护，5 秒内可撤销';
     } else {
-      titleEl.textContent = '拖至此区域销毁网站';
-      subEl.textContent = '松手后粒子消散移除 · 5 秒内可撤销';
+      titleEl.textContent = '拖至此处移除网站';
+      subEl.textContent = '松手后移除网站守护，5 秒内可撤销';
     }
   }
 
@@ -2838,8 +2833,8 @@ function startCardDrag() {
     dock.setAttribute('aria-hidden', 'false');
     const titleEl = $('dragDeleteTitle');
     const subEl = $('dragDeleteSub');
-    if (titleEl) titleEl.textContent = '拖至此区域销毁网站';
-    if (subEl) subEl.textContent = '松手后粒子消散移除 · 5 秒内可撤销';
+    if (titleEl) titleEl.textContent = '拖至此处移除网站';
+    if (subEl) subEl.textContent = '松手后移除网站守护，5 秒内可撤销';
   }
 
   cardDrag.rafId = requestAnimationFrame(dragRafLoop);
@@ -2917,8 +2912,8 @@ async function finishCardDrag(cancelled = false) {
     if (dock) {
       const titleEl = $('dragDeleteTitle');
       const subEl = $('dragDeleteSub');
-      if (titleEl) titleEl.textContent = `已湮灭「${siteName}」`;
-      if (subEl) subEl.textContent = '正在消散移除…';
+      if (titleEl) titleEl.textContent = `已移除「${siteName}」`;
+      if (subEl) subEl.textContent = '5 秒内可撤销';
       dock.classList.remove('is-near');
       dock.classList.add('is-absorbing');
       cardDrag.dockClearTimer = setTimeout(() => {
