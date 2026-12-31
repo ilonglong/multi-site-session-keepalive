@@ -315,6 +315,10 @@
       from { transform: scaleX(1); }
       to { transform: scaleX(0); }
     }
+    .toast-action-btn[hidden],
+    .floating-toast:not(.has-action) .toast-action-btn {
+      display: none;
+    }
     .toast-action-btn {
       position: relative;
       display: inline-flex;
