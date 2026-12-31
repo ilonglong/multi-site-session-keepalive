@@ -649,6 +649,61 @@
       border: 1px solid var(--brick-border);
       color: var(--brick);
     }
+
+    /* 当前网页未守护快捷加入条 */
+    .quick-guard-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 9px;
+      padding: 6px 9px;
+      margin-bottom: 7px;
+      border-radius: 10px;
+      background: var(--sage-soft);
+      border: 1px dashed var(--sage-border);
+      flex-shrink: 0;
+    }
+    .quick-guard-bar.show { display: flex; }
+    .quick-guard-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .quick-guard-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .quick-guard-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .quick-guard-domain {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+    .quick-guard-bar button {
+      flex-shrink: 0;
+    }
+    .empty-popup-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
   </style>
 </head>
 <body>
@@ -677,6 +732,21 @@
 
   <!-- 手动操作即时反馈条 -->
   <div id="popupToast" class="popup-toast" role="status" aria-live="polite"></div>
+
+  <!-- 当前标签页未守护快捷加入条 -->
+  <div id="popupQuickGuardBar" class="quick-guard-bar">
+    <div class="quick-guard-left">
+      <span id="quickGuardFav" class="site-fav is-fallback">
+        <img alt="" />
+        <span class="site-fav-fb">网</span>
+      </span>
+      <div class="quick-guard-info">
+        <div id="quickGuardTitle" class="quick-guard-title">当前网页尚未守护</div>
+        <div id="quickGuardDomain" class="quick-guard-domain"></div>
+      </div>
+    </div>
+    <button id="btnQuickGuardCurrent" class="primary xs">+ 守护此页</button>
+  </div>
 
   <!-- 各网站独立状态 -->
   <div id="sitesBox" class="site-card">

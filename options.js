@@ -610,12 +610,18 @@ function renderEnvTagHtml(tag) {
 
 function updateAdvSummary() {
   const parts = [];
+  const idleMin = Number($('sIdleMin').value) || 8;
+  const pokeFrontend = $('sPokeFrontend').checked;
+  const autoSyncToken = $('sAutoSyncToken').checked;
   const method = $('sMethod').value;
   const body = ($('sPostBody').value || '').trim();
   const hdrs = ($('sCustomHeaders').value || '').trim();
   const extraKw = ($('sExpiredKeywords').value || '').trim();
   const okKw = ($('sSuccessKeywords').value || '').trim();
 
+  if (idleMin !== 8) parts.push(`闲置 ${idleMin} 分钟`);
+  if (!pokeFrontend) parts.push('关前端信号');
+  if (!autoSyncToken) parts.push('关 Token 自愈');
   if (method === 'POST' && body && body !== '{}') parts.push(`POST 体 ${body.length} 字符`);
   if (hdrs) {
     try {
@@ -968,9 +974,37 @@ function renderHeaderAndOverview(data) {
     pendingWrap.title = reasons.length > 0 ? `需关注站点：${reasons.join('、')}` : '当前无待处理站点';
   }
 
-  // 各网站专属实时保活总览卡片（开关在右上角，底部胶囊保持简洁）
+  // 各网站专属实时保活总览卡片（空态展示暖纸欢迎引导卡，支持向导添加与导入配置双入口）
   if (siteSummaries.length === 0) {
-    $('overviewGrid').innerHTML = '<div class="site-bento-card"><span class="muted">尚未配置保活网站，请点击上方「+ 新增保活网站」。</span></div>';
+    $('overviewGrid').innerHTML = `
+      <div class="empty-welcome-card">
+        <div class="empty-welcome-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        </div>
+        <h3 class="empty-welcome-title">30 秒守护你的第一个工作系统</h3>
+        <p class="empty-welcome-desc">
+          离开 ERP、OA 或管理后台太久总被踢下线？选一个已打开的网页，常在线会自动寻找安全只读接口，在后台静默续期，不刷新页面也不打断填写中的表单。
+        </p>
+        <div class="empty-welcome-actions">
+          <button type="button" class="primary" data-empty-action="wizard">+ 向导添加第一个网站</button>
+          <button type="button" data-empty-action="import">导入同事分享的配置 (JSON)</button>
+        </div>
+        <div class="empty-welcome-steps">
+          <div class="empty-step-box">
+            <div class="empty-step-head"><span class="empty-step-num">01</span><span>选已开网页</span></div>
+            <div class="empty-step-text">点选当前已打开标签页，仅对该域名按需授权</div>
+          </div>
+          <div class="empty-step-box">
+            <div class="empty-step-head"><span class="empty-step-num">02</span><span>自动找接口</span></div>
+            <div class="empty-step-text">在网页点一下头像或消息，自动筛出安全只读接口</div>
+          </div>
+          <div class="empty-step-box">
+            <div class="empty-step-head"><span class="empty-step-num">03</span><span>选节奏守护</span></div>
+            <div class="empty-step-text">选一档办公节奏即可启用，Token 变化自动同步</div>
+          </div>
+        </div>
+      </div>
+    `;
   } else {
     renderOverviewCards(siteSummaries, (item, card) => {
       const s = item.site;
@@ -1348,7 +1382,9 @@ function renderSniffer(data) {
   const timerEl = $('snifferTimer');
   if (remaining > 0) {
     const activeTarget = sites.find((s) => s.id === sniffer.targetSiteId);
-    const activeName = activeTarget ? activeTarget.name : '目标站点';
+    const activeName = activeTarget
+      ? activeTarget.name
+      : (sniffer.targetSiteId === WIZARD_SNIFF_KEY && sniffer.draftDomain ? `向导：${sniffer.draftDomain}` : '目标站点');
     timerEl.textContent = `正在探测「${activeName}」，剩余 ${remaining} 秒...`;
     timerEl.style.color = '#C26D3A';
     $('btnStartSniff').disabled = true;
@@ -1555,6 +1591,9 @@ async function loadAll(initForms = false) {
   }
   renderExportSitePicker(data);
   renderLogsTab(data);
+  if (typeof syncWizardLiveSniffer === 'function') {
+    syncWizardLiveSniffer(data);
+  }
   // 徽章数字变动可能改变页签宽度，轻量校准滑动指示器
   requestAnimationFrame(() => updateTabSlider(false));
 }
@@ -1856,8 +1895,7 @@ $('overviewGrid').addEventListener('dragend', async () => {
 });
 
 $('btnOverviewAddSite').addEventListener('click', () => {
-  switchTab('sites', true);
-  startCreateNewSite(true);
+  openAddSiteWizard();
 });
 
 $('btnOpenExpiredAll').addEventListener('click', async () => {
@@ -1928,6 +1966,22 @@ $('overviewGrid').addEventListener('click', async (e) => {
     if (currentData) renderSniffer(currentData);
     return;
   }
+  const emptyBtn = e.target.closest('button[data-empty-action]');
+  if (emptyBtn) {
+    if (emptyBtn.dataset.emptyAction === 'wizard') {
+      openAddSiteWizard();
+    } else if (emptyBtn.dataset.emptyAction === 'import') {
+      switchTab('strategy', true);
+      requestAnimationFrame(() => {
+        const impBtn = $('btnImportAll');
+        if (impBtn) {
+          impBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          impBtn.focus();
+        }
+      });
+    }
+    return;
+  }
   const logBtn = e.target.closest('button[data-ov-logs]');
   if (logBtn) {
     selectedLogSiteId = logBtn.dataset.ovLogs;
@@ -1966,10 +2020,17 @@ document.addEventListener('click', async (e) => {
   $(id).addEventListener('change', markSiteFormDirty);
 });
 
-$('btnAddSite').addEventListener('click', () => startCreateNewSite(false));
+$('btnAddSite').addEventListener('click', () => {
+  if (!confirmDiscardIfDirty()) return;
+  openAddSiteWizard();
+});
 $('sMethod').addEventListener('change', () => {
   toggleSitePostFields();
   updateAdvSummary();
+});
+['sIdleMin', 'sPokeFrontend', 'sAutoSyncToken'].forEach((id) => {
+  $(id).addEventListener('input', updateAdvSummary);
+  $(id).addEventListener('change', updateAdvSummary);
 });
 $('sIntervalMin').addEventListener('input', checkSiteIntervalWarn);
 
@@ -2648,8 +2709,1063 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
-// #17 键盘快捷键：Cmd/Ctrl + S 保存当前配置；1–5 切换页签
+// ---------- 3 步新增保活网站向导 ----------
+const WIZARD_SNIFF_KEY = '__wizard_draft__';
+const WIZARD_PRESETS = [
+  {
+    id: 'standard',
+    name: '标准办公',
+    badge: '推荐',
+    idleMin: 8,
+    intervalMin: 10,
+    desc: '离开 8 分钟后介入，每 10 分钟保活一次。适合 30–60 分钟超时的 ERP / OA。'
+  },
+  {
+    id: 'frequent',
+    name: '短超时系统',
+    badge: '',
+    idleMin: 5,
+    intervalMin: 5,
+    desc: '离开 5 分钟后介入，每 5 分钟保活一次。适合 15–20 分钟即掉线的严格系统。'
+  },
+  {
+    id: 'light',
+    name: '轻量低扰',
+    badge: '',
+    idleMin: 15,
+    intervalMin: 15,
+    desc: '离开 15 分钟后介入，每 15 分钟保活一次。尽量减少后台请求频率。'
+  }
+];
+
+const wizState = {
+  open: false,
+  step: 1, // 1 | 2 | 3 | 4
+  inputMode: 'tabs', // 'tabs' | 'manual'
+  openTabs: [],
+  selectedTabId: null,
+  manualUrl: '',
+  siteName: '',
+  siteNameManual: false,
+  envTag: '',
+  domain: '',
+  siteUrl: '',
+  permDenied: false,
+  draftSniffStarted: false,
+  showRisky: false,
+  selectedCandKey: '',
+  selectedCand: null,
+  candTestResults: {}, // key -> { testing, ok, status, elapsed, expiredReason, error, suggestedWhitelist }
+  useAutoWhitelist: true,
+  expandedDetails: {},
+  fallbackMode: '', // '' | 'manual' | 'page'
+  manualMethod: 'GET',
+  manualPath: '/api/user/heartbeat',
+  manualTestMsg: null, // { ok, text }
+  presetId: 'standard',
+  notifyMode: 'inherit',
+  saving: false,
+  savedSite: null
+};
+
+let wizCountdownTimer = null;
+
+function isWizardOpen() {
+  const modal = $('addSiteWizardModal');
+  return !!(wizState.open && modal && modal.classList.contains('show'));
+}
+
+function matchSiteDomainLocal(urlObj, siteDomain) {
+  const d = normalizeDomain(siteDomain);
+  if (!d || !urlObj) return false;
+  const host = urlObj.host.toLowerCase();
+  const hostname = urlObj.hostname.toLowerCase();
+  if (d.startsWith('*.')) {
+    const suffix = d.slice(2);
+    return hostname === suffix || hostname.endsWith(`.${suffix}`);
+  }
+  return host === d || hostname === d;
+}
+
+function deriveFriendlySiteName(title, domain) {
+  const cleanTitle = String(title || '')
+    .replace(/\s*[-–—|·]\s*(登录|首页|工作台|主页|Sign\s*in|Login|Home)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanTitle && cleanTitle.length >= 2) {
+    return cleanTitle.slice(0, 24);
+  }
+  const host = String(domain || '').split(':')[0];
+  return host || '新网站';
+}
+
+function extractSuggestedSuccessKeyword(preview) {
+  const text = String(preview || '');
+  if (!text || text.length < 4) return '';
+  const patterns = [
+    /"isSuccess"\s*:\s*true/i,
+    /"success"\s*:\s*true/i,
+    /"ok"\s*:\s*true/i,
+    /"code"\s*:\s*0(?=[,\s}])/i,
+    /"code"\s*:\s*"0"/i,
+    /"code"\s*:\s*200(?=[,\s}])/i,
+    /"errcode"\s*:\s*0(?=[,\s}])/i,
+    /"status"\s*:\s*"(?:ok|success)"/i
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m && m[0]) {
+      return m[0].replace(/\s+/g, '');
+    }
+  }
+  return '';
+}
+
+async function collectWizardOpenTabs(preselectTabId = null, preselectUrl = '') {
+  const allTabs = await chrome.tabs.query({}).catch(() => []);
+  const existingSites = (currentData && currentData.sites) || [];
+  const byHost = new Map();
+
+  for (const tab of allTabs) {
+    if (!tab.url || !/^https?:\/\//i.test(tab.url)) continue;
+    let u;
+    try { u = new URL(tab.url); } catch { continue; }
+    const hostKey = u.host.toLowerCase();
+    const isPreselected = (preselectTabId && tab.id === preselectTabId) ||
+      (preselectUrl && tab.url === preselectUrl);
+    const alreadyConfigured = existingSites.some((s) => matchSiteDomainLocal(u, s.domain));
+    if (alreadyConfigured && !isPreselected) continue;
+
+    const parsed = parseSiteAddress(tab.url);
+    const item = {
+      tabId: tab.id,
+      windowId: tab.windowId,
+      active: !!tab.active,
+      title: tab.title || parsed.domain,
+      friendlyName: deriveFriendlySiteName(tab.title, parsed.domain),
+      url: parsed.siteUrl || tab.url,
+      domain: parsed.domain,
+      favIconUrl: tab.favIconUrl || '',
+      isPreselected
+    };
+    const prev = byHost.get(hostKey);
+    if (!prev || item.isPreselected || (!prev.isPreselected && item.active && !prev.active)) {
+      byHost.set(hostKey, item);
+    }
+  }
+
+  return Array.from(byHost.values()).sort((a, b) => {
+    if (a.isPreselected !== b.isPreselected) return a.isPreselected ? -1 : 1;
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    return a.friendlyName.localeCompare(b.friendlyName, 'zh-CN');
+  });
+}
+
+function syncWizardTargetFromStep1() {
+  if (wizState.inputMode === 'tabs') {
+    const tab = wizState.openTabs.find((t) => t.tabId === wizState.selectedTabId) || wizState.openTabs[0];
+    if (tab) {
+      wizState.selectedTabId = tab.tabId;
+      wizState.domain = tab.domain;
+      wizState.siteUrl = tab.url;
+      if (!wizState.siteNameManual) {
+        wizState.siteName = tab.friendlyName;
+      }
+    }
+  } else {
+    const parsed = parseSiteAddress(wizState.manualUrl);
+    wizState.domain = parsed.domain;
+    wizState.siteUrl = parsed.siteUrl;
+    const permDomEl = $('wizPermDomain');
+    if (permDomEl) permDomEl.textContent = parsed.domain || '所选域名';
+    if (!wizState.siteNameManual && parsed.domain) {
+      wizState.siteName = deriveFriendlySiteName('', parsed.domain);
+    }
+  }
+}
+
+function stopWizardCountdown() {
+  if (wizCountdownTimer) {
+    clearInterval(wizCountdownTimer);
+    wizCountdownTimer = null;
+  }
+}
+
+function startWizardCountdown() {
+  stopWizardCountdown();
+  wizCountdownTimer = setInterval(() => {
+    if (!isWizardOpen() || wizState.step !== 2) {
+      stopWizardCountdown();
+      return;
+    }
+    updateWizardSniffCountdownText();
+  }, 1000);
+}
+
+function getWizardSnifferRemainingSec() {
+  const sniffer = currentData && currentData.sniffer;
+  if (!sniffer || sniffer.targetSiteId !== WIZARD_SNIFF_KEY) return 0;
+  return Math.max(0, Math.ceil((sniffer.activeUntil - Date.now()) / 1000));
+}
+
+function updateWizardSniffCountdownText() {
+  const el = $('wizCountdownText');
+  if (!el) return;
+  const sec = getWizardSnifferRemainingSec();
+  if (sec > 0) {
+    const m = String(Math.floor(sec / 60)).padStart(2, '0');
+    const s = String(sec % 60).padStart(2, '0');
+    el.textContent = `剩余 ${m}:${s}`;
+    el.style.color = 'var(--terracotta)';
+  } else {
+    el.textContent = '已停止监听（可点击重新计时）';
+    el.style.color = 'var(--ink-muted)';
+  }
+}
+
+function getWizardCandidates() {
+  const sniffer = currentData && currentData.sniffer;
+  if (!sniffer || !sniffer.candidatesBySite) return [];
+  return sniffer.candidatesBySite[WIZARD_SNIFF_KEY] || [];
+}
+
+function buildWizardCandidateSiteCfg(cand) {
+  return {
+    id: `wiz_probe_${Date.now()}`,
+    name: wizState.siteName || wizState.domain || '新网站',
+    domain: wizState.domain,
+    siteUrl: wizState.siteUrl,
+    enabled: false,
+    method: cand.method || 'GET',
+    endpointPath: cand.pathWithQuery || '/',
+    contentType: cand.contentType || 'application/json; charset=UTF-8',
+    postBody: cand.body || '{}',
+    customHeaders: cand.capturedHeaders || '',
+    expiredKeywords: '',
+    successKeywords: ''
+  };
+}
+
+function getWizardChosenEndpointSummary() {
+  if (wizState.selectedCand) {
+    return {
+      method: wizState.selectedCand.method || 'GET',
+      endpointPath: wizState.selectedCand.pathWithQuery || '/',
+      contentType: wizState.selectedCand.contentType || 'application/json; charset=UTF-8',
+      postBody: wizState.selectedCand.body || '{}',
+      customHeaders: wizState.selectedCand.capturedHeaders || '',
+      successKeywords: (wizState.useAutoWhitelist && wizState.candTestResults[wizState.selectedCandKey] && wizState.candTestResults[wizState.selectedCandKey].suggestedWhitelist) || ''
+    };
+  }
+  if (wizState.fallbackMode === 'manual') {
+    const rawPath = (wizState.manualPath || '').trim() || '/';
+    return {
+      method: wizState.manualMethod || 'GET',
+      endpointPath: rawPath.startsWith('/') ? rawPath : `/${rawPath}`,
+      contentType: 'application/json; charset=UTF-8',
+      postBody: '{}',
+      customHeaders: '',
+      successKeywords: ''
+    };
+  }
+  let pagePath = '/';
+  try {
+    if (wizState.siteUrl) {
+      const u = new URL(wizState.siteUrl);
+      pagePath = (u.pathname || '/') + (u.search || '');
+    }
+  } catch { /* ignore */ }
+  return {
+    method: 'GET',
+    endpointPath: pagePath,
+    contentType: 'application/json; charset=UTF-8',
+    postBody: '{}',
+    customHeaders: '',
+    successKeywords: ''
+  };
+}
+
+function renderWizardStepper() {
+  const steps = [
+    { num: 1, label: '选网站并授权' },
+    { num: 2, label: '自动找接口' },
+    { num: 3, label: '选节奏并开启' }
+  ];
+  $('wizStepper').innerHTML = steps.map((s) => {
+    const cls = wizState.step > s.num ? 'is-done' : (wizState.step === s.num ? 'is-active' : '');
+    const badge = wizState.step > s.num ? '✓' : String(s.num);
+    return `<div class="wiz-step-pill ${cls}">
+      <span class="wiz-step-badge">${badge}</span>
+      <span class="wiz-step-label">${escapeHtml(s.label)}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderWizardStep2CandidatesHtml() {
+  const allList = getWizardCandidates();
+  const visible = allList.filter((c) => wizState.showRisky || c.level !== 'risky');
+
+  if (allList.length === 0) {
+    return `<div class="wiz-wait-box">
+      <div style="font-size:13px;font-weight:600;color:var(--ink);">正在等待来自 <span style="font-family:var(--font-mono);">${escapeHtml(wizState.domain)}</span> 的只读请求…</div>
+      <div style="font-size:12px;color:var(--ink-muted);margin-top:6px;line-height:1.55;">
+        请切换到「${escapeHtml(wizState.siteName || wizState.domain)}」网页，随便点一下 <strong>个人头像、消息通知或刷新列表</strong>，这里会实时列出推荐只读接口。
+      </div>
+      <div style="margin-top:12px;">
+        <button type="button" class="sm primary" data-wiz-action="focus-tab">切换到该网页 ↗</button>
+      </div>
+    </div>`;
+  }
+
+  if (visible.length === 0) {
+    return `<div class="wiz-warn-note" style="flex-direction:column;gap:8px;">
+      <div style="font-weight:600;">仅捕获到 ${allList.length} 条疑似写操作/退出接口，已自动安全隐藏</div>
+      <div style="color:var(--ink-secondary);">
+        为避免后台定时保活误触发保存、提交或退出登录，常在线默认过滤写操作接口。请切回网页点一下 <strong>纯查看类功能</strong>（如消息铃铛、个人资料、刷新列表）。
+      </div>
+      <div class="btn-row">
+        <button type="button" class="sm" data-wiz-action="focus-tab">切回网页重试 ↗</button>
+        <button type="button" class="sm" data-wiz-action="toggle-risky">仍要查看已过滤接口</button>
+      </div>
+    </div>`;
+  }
+
+  return `<div class="wiz-cand-list">${visible.map((c) => {
+    const key = c.key;
+    const isSelected = wizState.selectedCandKey === key;
+    const testRes = wizState.candTestResults[key];
+    const isOpen = !!wizState.expandedDetails[key];
+    const tagClass = c.level === 'recommended' ? 'tag-recommended' : (c.level === 'risky' ? 'tag-risky' : 'tag-neutral');
+    const safePath = sanitizeUrlUnified(c.pathWithQuery, { mode: 'display' }) || c.pathWithQuery;
+    const btnText = testRes && testRes.testing
+      ? '测试中...'
+      : (isSelected ? '✓ 已测通并选用' : '测试并选用');
+
+    let verifyHtml = '';
+    if (testRes && !testRes.testing) {
+      if (testRes.ok && !testRes.expiredReason) {
+        verifyHtml = `<div class="wiz-cand-verify">
+          <div style="color:var(--sage);font-weight:600;">
+            ✓ 接口连通测试通过（HTTP ${escapeHtml(testRes.status)} · ${escapeHtml(testRes.elapsed)}ms · 未见登录失效提示）
+          </div>
+          ${testRes.suggestedWhitelist ? `
+            <label class="wiz-whitelist-opt">
+              <input type="checkbox" data-wiz-whitelist="1" ${wizState.useAutoWhitelist ? 'checked' : ''} />
+              <span>自动启用防假 200 校验：要求响应包含 <code style="font-family:var(--font-mono);font-weight:600;color:var(--sage);">${escapeHtml(testRes.suggestedWhitelist)}</code> 才判定有效</span>
+            </label>
+          ` : ''}
+        </div>`;
+      } else {
+        const errMsg = testRes.expiredReason
+          ? `疑似返回登录失效特征（${testRes.expiredReason}），请换一条接口或确认网页已登录。`
+          : (testRes.error || `返回异常状态 HTTP ${testRes.status}，建议换一条候选接口。`);
+        verifyHtml = `<div class="wiz-cand-verify is-err">⚠️ ${escapeHtml(errMsg)}</div>`;
+      }
+    }
+
+    const detailHtml = isOpen ? `<div class="wiz-detail-box">
+      <div>Method: ${escapeHtml(c.method)}</div>
+      ${c.body ? `<div>Body: ${escapeHtml(String(c.body).slice(0, 260))}${String(c.body).length > 260 ? '...' : ''}</div>` : ''}
+      ${c.capturedHeaders ? `<div>Headers: ${escapeHtml(String(c.capturedHeaders).slice(0, 220))}${String(c.capturedHeaders).length > 220 ? '...' : ''}</div>` : ''}
+    </div>` : '';
+
+    return `<div class="wiz-cand-card ${c.level === 'recommended' ? 'is-rec' : ''} ${isSelected ? 'is-selected' : ''}">
+      <div class="wiz-cand-top">
+        <div style="min-width:0;flex:1;">
+          <div>
+            <span class="tag ${tagClass}">${escapeHtml(c.tag || '候选')}</span>
+            <span class="tag tag-method">${escapeHtml(c.method)}</span>
+            <span class="muted">HTTP ${escapeHtml(c.statusCode)} · 命中 ${escapeHtml(c.hits)} 次</span>
+          </div>
+          <div class="wiz-cand-path" title="${escapeHtml(safePath)}">${escapeHtml(safePath)}</div>
+        </div>
+        <button type="button" class="sm ${isSelected ? 'primary' : ''}" data-wiz-test-cand="${escapeHtml(key)}" ${testRes && testRes.testing ? 'disabled' : ''}>${btnText}</button>
+      </div>
+      ${verifyHtml}
+      <button type="button" class="wiz-detail-toggle" data-wiz-detail="${escapeHtml(key)}">${isOpen ? '▾ 收起技术细节' : '▸ 查看技术细节（方法 / 请求体 / 请求头）'}</button>
+      ${detailHtml}
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function updateWizardStep2NextBtn() {
+  const nextBtn = $('btnWizStep2Next');
+  const hintEl = $('wizStep2Hint');
+  if (!nextBtn) return;
+  const canNext = Boolean(
+    wizState.selectedCand ||
+    (wizState.fallbackMode === 'manual' && (wizState.manualPath || '').trim().length > 0) ||
+    wizState.fallbackMode === 'page'
+  );
+  nextBtn.disabled = !canNext;
+  if (hintEl) {
+    hintEl.style.display = canNext ? 'none' : 'inline';
+  }
+}
+
+function syncWizardLiveSniffer(data) {
+  if (!isWizardOpen() || wizState.step !== 2) return;
+  updateWizardSniffCountdownText();
+  const listWrap = $('wizCandContainer');
+  if (listWrap) {
+    listWrap.innerHTML = renderWizardStep2CandidatesHtml();
+  }
+  updateWizardStep2NextBtn();
+}
+
+function renderWizard() {
+  renderWizardStepper();
+  const titleEl = $('wizTitle');
+  const subEl = $('wizSub');
+  const bodyEl = $('wizBody');
+  const footEl = $('wizFooter');
+
+  if (wizState.step === 1) {
+    titleEl.textContent = '新增保活网站';
+    subEl.textContent = '第 1 步：选择要守护的网站，稍后浏览器将仅对该域名请求访问权限';
+
+    const hasTabs = wizState.openTabs.length > 0;
+    const modeTabsHtml = hasTabs
+      ? `<div class="wiz-mode-tabs" role="tablist">
+          <button type="button" class="wiz-mode-btn ${wizState.inputMode === 'tabs' ? 'active' : ''}" data-wiz-mode="tabs">从已打开的网页选择（推荐）</button>
+          <button type="button" class="wiz-mode-btn ${wizState.inputMode === 'manual' ? 'active' : ''}" data-wiz-mode="manual">手动粘贴网址</button>
+        </div>`
+      : '';
+
+    let sourceHtml = '';
+    if (wizState.inputMode === 'tabs' && hasTabs) {
+      sourceHtml = `
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;font-size:12px;color:var(--ink-muted);">
+            <span>检测到 ${wizState.openTabs.length} 个尚未守护的已打开标签页</span>
+            <span>点击即可自动填入</span>
+          </div>
+          <div class="wiz-tab-list">
+            ${wizState.openTabs.map((t) => {
+              const sel = wizState.selectedTabId === t.tabId;
+              const favHtml = renderFaviconHtml({ name: t.friendlyName, domain: t.domain, siteUrl: t.url }, { sizeClass: 'fav-sm', cachedFavIconUrl: t.favIconUrl });
+              const safeUrl = sanitizeUrlUnified(t.url, { mode: 'display' }) || t.url;
+              return `<div class="wiz-tab-item ${sel ? 'selected' : ''}" data-wiz-pick-tab="${t.tabId}" role="button" tabindex="0">
+                <div class="wiz-tab-left">
+                  ${favHtml}
+                  <div class="wiz-tab-info">
+                    <div class="wiz-tab-title">${escapeHtml(t.friendlyName)}</div>
+                    <div class="wiz-tab-url" title="${escapeHtml(safeUrl)}">${escapeHtml(safeUrl)}</div>
+                  </div>
+                </div>
+                <span class="wiz-radio-dot">${sel ? '✓' : ''}</span>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    } else {
+      sourceHtml = `
+        <div class="field" style="margin-bottom:0;">
+          <label for="wizManualUrl">粘贴网站地址或域名</label>
+          <input id="wizManualUrl" type="text" value="${escapeHtml(wizState.manualUrl)}" placeholder="例如：https://erp.company.com/home" />
+          <div class="muted" style="margin-top:5px;">
+            ${hasTabs ? '支持带路径的完整网址，系统会自动识别域名。' : '当前浏览器未打开新的网页标签；请直接粘贴要守护的网址，或先打开该网页后重试。'}
+          </div>
+        </div>`;
+    }
+
+    const permHtml = wizState.permDenied
+      ? `<div class="wiz-warn-note">
+          <div>
+            <strong>尚未获得域名 ${escapeHtml(wizState.domain)} 的访问授权</strong>
+            <div style="margin-top:2px;color:var(--ink-secondary);">请点击右下角按钮再次授权并在浏览器弹窗中选择「允许」，扩展仅访问此域名用于只读保活与接口探测。</div>
+          </div>
+        </div>`
+      : `<div class="wiz-info-note">
+          <span>🔒</span>
+          <span>最小权限说明：下一步仅向 <strong id="wizPermDomain" style="font-family:var(--font-mono);color:var(--ink-secondary);">${escapeHtml(wizState.domain || '所选域名')}</strong> 申请单域名访问权限，不会读取其他网站数据。</span>
+        </div>`;
+
+    bodyEl.innerHTML = `<div class="wiz-section-gap">
+      ${modeTabsHtml}
+      ${sourceHtml}
+      <div class="name-tag-grid">
+        <div class="field" style="margin-bottom:0;">
+          <label for="wizSiteName">显示名称（可修改）</label>
+          <input id="wizSiteName" class="text-normal" type="text" value="${escapeHtml(wizState.siteName)}" placeholder="例如：公司 ERP / OA 系统" />
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label for="wizEnvTag">标签（可选）</label>
+          <input id="wizEnvTag" class="text-normal" type="text" maxlength="10" list="envTagPresets" value="${escapeHtml(wizState.envTag)}" placeholder="生产/测试" />
+        </div>
+      </div>
+      ${permHtml}
+    </div>`;
+
+    footEl.innerHTML = `
+      <button type="button" class="wiz-link-escape" data-wiz-action="escape-advanced">我熟悉接口参数，直接用高级表单</button>
+      <button type="button" id="btnWizStep1Next" class="primary" data-wiz-action="step1-next">下一步：授权并查找接口 →</button>
+    `;
+  } else if (wizState.step === 2) {
+    titleEl.textContent = `为「${wizState.siteName || wizState.domain}」查找保活方式`;
+    subEl.textContent = '第 2 步：自动监听并筛出安全只读接口，无需手写路径或请求体';
+
+    bodyEl.innerHTML = `<div class="wiz-section-gap">
+      <div class="wiz-sniff-bar">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="wiz-pulse-dot" aria-hidden="true"></span>
+          <span>正在监听 <strong style="font-family:var(--font-mono);">${escapeHtml(wizState.domain)}</strong> · <strong id="wizCountdownText" style="font-family:var(--font-mono);">准备中...</strong></span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="sm" data-wiz-action="focus-tab">切回该网页 ↗</button>
+          <button type="button" class="sm" data-wiz-action="restart-sniff">重新计时</button>
+        </div>
+      </div>
+
+      <div style="font-size:12.5px;color:var(--ink-secondary);line-height:1.5;">
+        操作提示：切到「${escapeHtml(wizState.siteName || wizState.domain)}」网页，随便点一下 <strong>个人头像、消息通知或刷新列表</strong>，下面选一条推荐接口点「测试并选用」即可。
+      </div>
+
+      <div id="wizCandContainer">${renderWizardStep2CandidatesHtml()}</div>
+
+      <div class="wiz-fallback-bar">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <span class="muted">没找到合适接口？</span>
+          <button type="button" class="wiz-link-escape" data-wiz-fallback="manual" style="${wizState.fallbackMode === 'manual' ? 'color:var(--sage);font-weight:600;' : ''}">手动填接口路径</button>
+          <span style="color:var(--border-strong);">·</span>
+          <button type="button" class="wiz-link-escape" data-wiz-fallback="page" style="${wizState.fallbackMode === 'page' ? 'color:var(--sage);font-weight:600;' : ''}">暂不探测，用页面地址尝试</button>
+        </div>
+
+        ${wizState.fallbackMode === 'manual' ? `
+          <div class="wiz-fallback-panel">
+            <div style="display:grid;grid-template-columns:100px 1fr auto;gap:8px;align-items:center;">
+              <select id="wizManualMethod">
+                <option value="GET" ${wizState.manualMethod === 'GET' ? 'selected' : ''}>GET</option>
+                <option value="POST" ${wizState.manualMethod === 'POST' ? 'selected' : ''}>POST</option>
+              </select>
+              <input id="wizManualPath" type="text" value="${escapeHtml(wizState.manualPath)}" placeholder="/api/user/heartbeat" />
+              <button type="button" class="sm" data-wiz-action="test-manual-path">测试</button>
+            </div>
+            ${wizState.manualTestMsg ? `
+              <div style="margin-top:8px;font-size:12px;color:${wizState.manualTestMsg.ok ? 'var(--sage)' : 'var(--brick)'};">${escapeHtml(wizState.manualTestMsg.text)}</div>
+            ` : '<div class="muted" style="margin-top:6px;">填写相对路径（以 / 开头）；若需自定义 POST 请求体或请求头，保存后可在「网站」页补充。</div>'}
+          </div>
+        ` : ''}
+
+        ${wizState.fallbackMode === 'page' ? `
+          <div class="wiz-warn-note" style="margin-top:10px;flex-direction:column;gap:3px;">
+            <strong>提示：将直接定时请求页面地址（GET）</strong>
+            <span style="color:var(--ink-secondary);">仅适合传统服务端渲染网站。现代单页后台（如 ERP/OA）请求首页常返回静态 HTML 壳（假 200），有条件时仍建议优先自动探测只读接口。</span>
+          </div>
+        ` : ''}
+      </div>
+    </div>`;
+
+    footEl.innerHTML = `
+      <button type="button" data-wiz-action="goto-step1">← 上一步</button>
+      <div class="btn-row" style="align-items:center;">
+        <span id="wizStep2Hint" class="muted">请先测试并选用一条接口</span>
+        <button type="button" id="btnWizStep2Next" class="primary" data-wiz-action="goto-step3">下一步：设置节奏 →</button>
+      </div>
+    `;
+
+    updateWizardSniffCountdownText();
+    updateWizardStep2NextBtn();
+    startWizardCountdown();
+  } else if (wizState.step === 3) {
+    stopWizardCountdown();
+    titleEl.textContent = '选择保活节奏并开启守护';
+    subEl.textContent = '第 3 步：选一档适合该系统的频率，其余技术细节已自动为你配好';
+
+    const chosen = getWizardChosenEndpointSummary();
+    const safeEndpoint = sanitizeUrlUnified(chosen.endpointPath, { mode: 'display' }) || chosen.endpointPath;
+
+    bodyEl.innerHTML = `<div class="wiz-section-gap">
+      <div>
+        <div style="font-size:12px;font-weight:600;color:var(--ink-secondary);margin-bottom:8px;">保活频率预设</div>
+        <div class="wiz-preset-grid">
+          ${WIZARD_PRESETS.map((p) => {
+            const active = wizState.presetId === p.id;
+            return `<div class="wiz-preset-card ${active ? 'selected' : ''}" data-wiz-preset="${p.id}" role="button" tabindex="0">
+              <div class="wiz-preset-head">
+                <span>${escapeHtml(p.name)}</span>
+                ${p.badge ? `<span class="wiz-preset-badge">${escapeHtml(p.badge)}</span>` : ''}
+              </div>
+              <div class="wiz-preset-rate">闲置 ${p.idleMin}m · 每 ${p.intervalMin}m</div>
+              <div class="wiz-preset-desc">${escapeHtml(p.desc)}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div>
+        <div style="font-size:12px;font-weight:600;color:var(--ink-secondary);margin-bottom:8px;">该网站的桌面通知</div>
+        <div class="wiz-notify-grid">
+          ${[
+            { id: 'inherit', label: '跟随全局默认' },
+            { id: 'expired_only', label: '仅掉线时提醒' },
+            { id: 'silent', label: '静默（仅记日志）' }
+          ].map((opt) => `<button type="button" class="wiz-notify-btn ${wizState.notifyMode === opt.id ? 'selected' : ''}" data-wiz-notify="${opt.id}">${opt.label}</button>`).join('')}
+        </div>
+      </div>
+
+      <div class="wiz-summary-card">
+        <div style="font-weight:600;color:var(--ink);margin-bottom:4px;">配置摘要（已自动启用最佳实践）</div>
+        <div>网站：<strong>${escapeHtml(wizState.siteName)}</strong> · 域名：<span style="font-family:var(--font-mono);">${escapeHtml(wizState.domain)}</span></div>
+        <div style="font-family:var(--font-mono);font-size:11.5px;margin-top:2px;word-break:break-all;">接口：${escapeHtml(chosen.method)} ${escapeHtml(safeEndpoint)}</div>
+        <div style="margin-top:6px;color:var(--sage);font-size:11.5px;">
+          ✓ 已自动开启：重登自动刷新 Token、前端无害活跃信号${chosen.successKeywords ? `、防假 200 校验（${escapeHtml(chosen.successKeywords)}）` : ''}。完成后可随时在「网站」页微调。
+        </div>
+      </div>
+    </div>`;
+
+    footEl.innerHTML = `
+      <button type="button" data-wiz-action="goto-step2">← 上一步</button>
+      <button type="button" class="primary" data-wiz-action="finish" ${wizState.saving ? 'disabled' : ''}>${wizState.saving ? '保存中...' : '✓ 完成并开始守护'}</button>
+    `;
+  } else {
+    stopWizardCountdown();
+    const s = wizState.savedSite || { name: wizState.siteName, domain: wizState.domain, idleMin: 8, intervalMin: 10 };
+    const preset = WIZARD_PRESETS.find((p) => p.id === wizState.presetId) || WIZARD_PRESETS[0];
+    titleEl.textContent = '已开始守护';
+    subEl.textContent = `${s.name}（${s.domain}）已加入常在线守护清单`;
+
+    bodyEl.innerHTML = `<div class="wiz-done-wrap">
+      <div class="wiz-done-check" aria-hidden="true">✓</div>
+      <div style="font-size:16px;font-weight:700;color:var(--ink);">「${escapeHtml(s.name)}」配置完成并已启用</div>
+      <div class="muted" style="margin-top:5px;">
+        策略：${escapeHtml(preset.name)}（离开 ${escapeHtml(s.idleMin)} 分钟后介入，每 ${escapeHtml(s.intervalMin)} 分钟静默保活一次）
+      </div>
+      <div class="wiz-done-note">
+        <div style="font-weight:600;color:var(--sage);margin-bottom:4px;">验证说明</div>
+        已完成单次接口连通检查（未见登录失效特征）。由于各业务系统服务端会话续期机制不同，建议在接下来 1 次实际闲置周期内，通过「概览」脉搏记录与网页实际在线状态确认真实续期生效。
+      </div>
+    </div>`;
+
+    footEl.innerHTML = `
+      <button type="button" data-wiz-action="add-another">+ 继续添加下一个网站</button>
+      <button type="button" class="primary" data-wiz-action="done-close">返回概览查看</button>
+    `;
+  }
+}
+
+async function openAddSiteWizard({ preselectTabId = null, preselectUrl = '' } = {}) {
+  stopWizardCountdown();
+  const openTabs = await collectWizardOpenTabs(preselectTabId, preselectUrl);
+
+  wizState.open = true;
+  wizState.step = 1;
+  wizState.openTabs = openTabs;
+  wizState.siteNameManual = false;
+  wizState.envTag = '';
+  wizState.permDenied = false;
+  wizState.draftSniffStarted = false;
+  wizState.showRisky = false;
+  wizState.selectedCandKey = '';
+  wizState.selectedCand = null;
+  wizState.candTestResults = {};
+  wizState.useAutoWhitelist = true;
+  wizState.expandedDetails = {};
+  wizState.fallbackMode = '';
+  wizState.manualMethod = 'GET';
+  wizState.manualPath = '/api/user/heartbeat';
+  wizState.manualTestMsg = null;
+  wizState.presetId = 'standard';
+  wizState.notifyMode = 'inherit';
+  wizState.saving = false;
+  wizState.savedSite = null;
+
+  if (openTabs.length > 0 && (!preselectUrl || openTabs.some((t) => t.isPreselected))) {
+    wizState.inputMode = 'tabs';
+    const pre = openTabs.find((t) => t.isPreselected) || openTabs[0];
+    wizState.selectedTabId = pre.tabId;
+    wizState.manualUrl = '';
+    wizState.siteName = pre.friendlyName;
+    wizState.domain = pre.domain;
+    wizState.siteUrl = pre.url;
+  } else {
+    wizState.inputMode = 'manual';
+    wizState.selectedTabId = null;
+    wizState.manualUrl = preselectUrl || '';
+    const parsed = parseSiteAddress(wizState.manualUrl);
+    wizState.domain = parsed.domain;
+    wizState.siteUrl = parsed.siteUrl;
+    wizState.siteName = parsed.domain ? deriveFriendlySiteName('', parsed.domain) : '';
+  }
+
+  $('addSiteWizardModal').classList.add('show');
+  renderWizard();
+}
+
+async function closeAddSiteWizard(stopDraft = true) {
+  stopWizardCountdown();
+  const shouldStop = stopDraft && wizState.draftSniffStarted;
+  wizState.open = false;
+  wizState.draftSniffStarted = false;
+  $('addSiteWizardModal').classList.remove('show');
+  if (shouldStop) {
+    await chrome.runtime.sendMessage({ type: 'STOP_SNIFFER', clearDraft: true }).catch(() => {});
+    await loadAll(false);
+  }
+}
+
+async function focusWizardTargetTab() {
+  const allTabs = await chrome.tabs.query({}).catch(() => []);
+  let target = wizState.selectedTabId ? allTabs.find((t) => t.id === wizState.selectedTabId) : null;
+  if (!target && wizState.domain) {
+    target = allTabs.find((t) => {
+      if (!t.url || !/^https?:\/\//i.test(t.url)) return false;
+      try { return matchSiteDomainLocal(new URL(t.url), wizState.domain); } catch { return false; }
+    });
+  }
+  if (target) {
+    await chrome.tabs.update(target.id, { active: true }).catch(() => {});
+    if (target.windowId) {
+      await chrome.windows.update(target.windowId, { focused: true }).catch(() => {});
+    }
+    return;
+  }
+  if (wizState.siteUrl) {
+    await chrome.tabs.create({ url: wizState.siteUrl }).catch(() => {});
+  } else {
+    setToast('未找到已打开的目标网页，请先在浏览器打开并登录该网站', 'warn');
+  }
+}
+
+async function handleWizardStep1Next() {
+  syncWizardTargetFromStep1();
+  const name = (wizState.siteName || '').trim();
+  const domain = normalizeDomain(wizState.domain);
+  if (!domain) {
+    setToast('请先选择一个已打开的网页，或输入有效的网站地址', 'err');
+    return;
+  }
+  if (!name) {
+    wizState.siteName = deriveFriendlySiteName('', domain);
+  }
+  wizState.domain = domain;
+
+  const granted = await requestDomainPermission(domain);
+  if (!granted) {
+    wizState.permDenied = true;
+    renderWizard();
+    return;
+  }
+
+  wizState.permDenied = false;
+  const resp = await chrome.runtime.sendMessage({
+    type: 'START_SNIFFER',
+    draftDomain: domain,
+    durationSec: 120,
+    clearPrevious: true
+  });
+  if (resp && !resp.ok && resp.error) {
+    setToast(resp.error, 'err');
+    return;
+  }
+  wizState.draftSniffStarted = true;
+  wizState.step = 2;
+  await loadAll(false);
+  renderWizard();
+  setToast(`已获得 ${domain} 授权，已自动开启 2 分钟只读探测`, 'ok');
+}
+
+async function handleWizardTestAndSelectCandidate(key) {
+  const cand = getWizardCandidates().find((c) => c.key === key);
+  if (!cand) return;
+
+  wizState.candTestResults[key] = { testing: true };
+  syncWizardLiveSniffer(currentData);
+
+  const siteCfg = buildWizardCandidateSiteCfg(cand);
+  const resp = await chrome.runtime.sendMessage({
+    type: 'TEST_ENDPOINT',
+    siteCfg,
+    origin: cand.origin
+  }).catch(() => null);
+
+  if (!resp || !resp.ok) {
+    wizState.candTestResults[key] = {
+      testing: false,
+      ok: false,
+      error: (resp && resp.error) || '测试请求失败，请确认网页已打开并登录'
+    };
+    syncWizardLiveSniffer(currentData);
+    return;
+  }
+
+  const r = resp.result || {};
+  const suggestedWhitelist = (r.ok && !r.expiredReason) ? extractSuggestedSuccessKeyword(r.preview) : '';
+  wizState.candTestResults[key] = {
+    testing: false,
+    ok: !!r.ok,
+    status: r.status,
+    elapsed: r.elapsed,
+    expiredReason: r.expiredReason || '',
+    suggestedWhitelist
+  };
+
+  if (r.ok && !r.expiredReason) {
+    wizState.selectedCandKey = key;
+    wizState.selectedCand = cand;
+    wizState.fallbackMode = '';
+    wizState.useAutoWhitelist = !!suggestedWhitelist;
+    setToast(`接口测试通过（HTTP ${r.status} · ${r.elapsed}ms）`, 'ok');
+  } else if (wizState.selectedCandKey === key) {
+    wizState.selectedCandKey = '';
+    wizState.selectedCand = null;
+  }
+  syncWizardLiveSniffer(currentData);
+}
+
+async function handleWizardFinish() {
+  if (wizState.saving) return;
+  wizState.saving = true;
+  renderWizard();
+
+  try {
+    const preset = WIZARD_PRESETS.find((p) => p.id === wizState.presetId) || WIZARD_PRESETS[0];
+    const chosen = getWizardChosenEndpointSummary();
+    const site = {
+      id: `site_${Date.now()}`,
+      name: (wizState.siteName || wizState.domain || '新网站').trim(),
+      envTag: (wizState.envTag || '').trim().slice(0, 12),
+      domain: wizState.domain,
+      siteUrl: wizState.siteUrl,
+      enabled: true,
+      pokeFrontend: true,
+      autoSyncToken: true,
+      idleMin: preset.idleMin,
+      intervalMin: preset.intervalMin,
+      notifyMode: wizState.notifyMode || 'inherit',
+      method: chosen.method,
+      contentType: chosen.contentType,
+      endpointPath: chosen.endpointPath,
+      postBody: chosen.postBody,
+      customHeaders: chosen.customHeaders,
+      expiredKeywords: '',
+      successKeywords: chosen.successKeywords || ''
+    };
+
+    const resp = await chrome.runtime.sendMessage({ type: 'SAVE_SITE', site });
+    await chrome.runtime.sendMessage({ type: 'STOP_SNIFFER', clearDraft: true }).catch(() => {});
+    wizState.draftSniffStarted = false;
+    wizState.savedSite = (resp && resp.site) || site;
+    wizState.step = 4;
+    wizState.saving = false;
+    await loadAll(false);
+    renderWizard();
+    setToast(`已添加并开启「${site.name}」自动保活`, 'ok');
+  } catch (err) {
+    wizState.saving = false;
+    renderWizard();
+    setToast(err.message || '保存失败', 'err');
+  }
+}
+
+$('btnWizClose').addEventListener('click', () => closeAddSiteWizard(true));
+
+$('addSiteWizardModal').addEventListener('click', (e) => {
+  if (e.target === $('addSiteWizardModal')) {
+    closeAddSiteWizard(true);
+  }
+});
+
+$('wizBody').addEventListener('click', async (e) => {
+  const modeBtn = e.target.closest('button[data-wiz-mode]');
+  if (modeBtn) {
+    wizState.inputMode = modeBtn.dataset.wizMode;
+    wizState.permDenied = false;
+    syncWizardTargetFromStep1();
+    renderWizard();
+    return;
+  }
+
+  const tabItem = e.target.closest('[data-wiz-pick-tab]');
+  if (tabItem) {
+    wizState.selectedTabId = Number(tabItem.dataset.wizPickTab);
+    wizState.siteNameManual = false;
+    wizState.permDenied = false;
+    syncWizardTargetFromStep1();
+    renderWizard();
+    return;
+  }
+
+  const testBtn = e.target.closest('button[data-wiz-test-cand]');
+  if (testBtn) {
+    await handleWizardTestAndSelectCandidate(testBtn.dataset.wizTestCand);
+    return;
+  }
+
+  const detailBtn = e.target.closest('button[data-wiz-detail]');
+  if (detailBtn) {
+    const k = detailBtn.dataset.wizDetail;
+    wizState.expandedDetails[k] = !wizState.expandedDetails[k];
+    syncWizardLiveSniffer(currentData);
+    return;
+  }
+
+  const fbBtn = e.target.closest('button[data-wiz-fallback]');
+  if (fbBtn) {
+    const mode = fbBtn.dataset.wizFallback;
+    wizState.fallbackMode = wizState.fallbackMode === mode ? '' : mode;
+    if (wizState.fallbackMode) {
+      wizState.selectedCandKey = '';
+      wizState.selectedCand = null;
+    }
+    wizState.manualTestMsg = null;
+    renderWizard();
+    return;
+  }
+
+  const presetCard = e.target.closest('[data-wiz-preset]');
+  if (presetCard) {
+    wizState.presetId = presetCard.dataset.wizPreset;
+    renderWizard();
+    return;
+  }
+
+  const notifyBtn = e.target.closest('button[data-wiz-notify]');
+  if (notifyBtn) {
+    wizState.notifyMode = notifyBtn.dataset.wizNotify;
+    renderWizard();
+    return;
+  }
+
+  const actBtn = e.target.closest('button[data-wiz-action]');
+  if (!actBtn) return;
+  const act = actBtn.dataset.wizAction;
+  if (act === 'focus-tab') {
+    await focusWizardTargetTab();
+  } else if (act === 'restart-sniff') {
+    await chrome.runtime.sendMessage({
+      type: 'START_SNIFFER',
+      draftDomain: wizState.domain,
+      durationSec: 120,
+      clearPrevious: false
+    });
+    wizState.draftSniffStarted = true;
+    await loadAll(false);
+    updateWizardSniffCountdownText();
+    startWizardCountdown();
+    setToast('已重新开始 2 分钟只读探测', 'ok');
+  } else if (act === 'toggle-risky') {
+    wizState.showRisky = !wizState.showRisky;
+    syncWizardLiveSniffer(currentData);
+  } else if (act === 'test-manual-path') {
+    const rawPath = (wizState.manualPath || '').trim();
+    if (!rawPath) {
+      wizState.manualTestMsg = { ok: false, text: '请先输入接口相对路径（如 /api/heartbeat）' };
+      renderWizard();
+      return;
+    }
+    wizState.manualTestMsg = { ok: true, text: '正在测试...' };
+    renderWizard();
+    const siteCfg = {
+      id: `wiz_manual_${Date.now()}`,
+      name: wizState.siteName || wizState.domain,
+      domain: wizState.domain,
+      siteUrl: wizState.siteUrl,
+      method: wizState.manualMethod || 'GET',
+      endpointPath: rawPath.startsWith('/') ? rawPath : `/${rawPath}`,
+      contentType: 'application/json; charset=UTF-8',
+      postBody: '{}',
+      customHeaders: ''
+    };
+    const resp = await chrome.runtime.sendMessage({ type: 'TEST_ENDPOINT', siteCfg }).catch(() => null);
+    if (!resp || !resp.ok) {
+      wizState.manualTestMsg = { ok: false, text: `测试失败：${(resp && resp.error) || '请先打开并登录目标网页'}` };
+    } else if (resp.result && resp.result.expiredReason) {
+      wizState.manualTestMsg = { ok: false, text: `⚠️ 疑似会话失效：${resp.result.expiredReason}` };
+    } else if (resp.result && resp.result.ok) {
+      wizState.manualTestMsg = { ok: true, text: `✓ 测试通过（HTTP ${resp.result.status} · ${resp.result.elapsed}ms · 未见登录失效提示）` };
+    } else {
+      wizState.manualTestMsg = { ok: false, text: `⚠️ 返回异常状态 HTTP ${resp.result ? resp.result.status : '未知'}` };
+    }
+    renderWizard();
+  }
+});
+
+$('wizBody').addEventListener('input', (e) => {
+  if (e.target.id === 'wizManualUrl') {
+    wizState.manualUrl = e.target.value;
+    wizState.permDenied = false;
+    const parsed = parseSiteAddress(wizState.manualUrl);
+    wizState.domain = parsed.domain;
+    wizState.siteUrl = parsed.siteUrl;
+    const permDomEl = $('wizPermDomain');
+    if (permDomEl) permDomEl.textContent = parsed.domain || '所选域名';
+    if (!wizState.siteNameManual && parsed.domain) {
+      wizState.siteName = deriveFriendlySiteName('', parsed.domain);
+      const nameInput = $('wizSiteName');
+      if (nameInput) nameInput.value = wizState.siteName;
+    }
+  } else if (e.target.id === 'wizSiteName') {
+    wizState.siteName = e.target.value;
+    wizState.siteNameManual = e.target.value.trim().length > 0;
+  } else if (e.target.id === 'wizEnvTag') {
+    wizState.envTag = e.target.value;
+  } else if (e.target.id === 'wizManualPath') {
+    wizState.manualPath = e.target.value;
+    updateWizardStep2NextBtn();
+  }
+});
+
+$('wizBody').addEventListener('change', (e) => {
+  if (e.target.matches('input[data-wiz-whitelist]')) {
+    wizState.useAutoWhitelist = e.target.checked;
+  } else if (e.target.id === 'wizManualMethod') {
+    wizState.manualMethod = e.target.value;
+  }
+});
+
+$('wizFooter').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-wiz-action]');
+  if (!btn) return;
+  const act = btn.dataset.wizAction;
+  if (act === 'escape-advanced') {
+    syncWizardTargetFromStep1();
+    const draftName = wizState.siteName;
+    const draftAddr = wizState.siteUrl || wizState.domain;
+    const draftTag = wizState.envTag;
+    await closeAddSiteWizard(true);
+    switchTab('sites', true);
+    startCreateNewSite(true);
+    if (draftName) $('sName').value = draftName;
+    if (draftAddr) $('sDomain').value = draftAddr;
+    if (draftTag) $('sEnvTag').value = draftTag;
+    if (draftAddr) updateEditorFavicon({ name: draftName, domain: normalizeDomain(draftAddr), siteUrl: draftAddr }, '');
+  } else if (act === 'step1-next') {
+    await handleWizardStep1Next();
+  } else if (act === 'goto-step1') {
+    stopWizardCountdown();
+    if (wizState.draftSniffStarted) {
+      await chrome.runtime.sendMessage({ type: 'STOP_SNIFFER', clearDraft: true }).catch(() => {});
+      wizState.draftSniffStarted = false;
+    }
+    wizState.step = 1;
+    renderWizard();
+  } else if (act === 'goto-step3') {
+    wizState.step = 3;
+    renderWizard();
+  } else if (act === 'goto-step2') {
+    wizState.step = 2;
+    renderWizard();
+  } else if (act === 'finish') {
+    await handleWizardFinish();
+  } else if (act === 'add-another') {
+    await openAddSiteWizard();
+  } else if (act === 'done-close') {
+    await closeAddSiteWizard(false);
+    switchTab('overview', true);
+  }
+});
+
+// #17 键盘快捷键：Esc 关闭向导；Cmd/Ctrl + S 保存当前配置；1–5 切换页签
 document.addEventListener('keydown', (e) => {
+  if (isWizardOpen()) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeAddSiteWizard(true);
+    }
+    return;
+  }
+
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
     if ($('panel-sites') && $('panel-sites').classList.contains('active')) {
       e.preventDefault();
@@ -2686,12 +3802,27 @@ function initAppVersion() {
   } catch { /* ignore */ }
 }
 
-// 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId>）
-async function bootstrap() {
-  initAppVersion();
-  updateImportModeUI();
-  await initTheme();
-  const rawHash = (location.hash || '#overview').replace(/^#/, '');
+async function handleRouteHash(rawHashStr, isInitial = false) {
+  const rawHash = (rawHashStr || '#overview').replace(/^#/, '');
+  if (rawHash === 'wizard' || rawHash.startsWith('wizard:') || rawHash.startsWith('wizard-url:')) {
+    switchTab('overview', true);
+    if (isInitial) {
+      requestAnimationFrame(() => updateTabSlider(false));
+      await loadAll(true);
+    }
+    if (rawHash.startsWith('wizard:')) {
+      const tabId = Number(decodeURIComponent(rawHash.slice('wizard:'.length)));
+      await openAddSiteWizard({ preselectTabId: Number.isFinite(tabId) ? tabId : null });
+    } else if (rawHash.startsWith('wizard-url:')) {
+      const url = decodeURIComponent(rawHash.slice('wizard-url:'.length));
+      await openAddSiteWizard({ preselectUrl: url });
+    } else {
+      await openAddSiteWizard();
+    }
+    try { history.replaceState(null, '', '#overview'); } catch { /* ignore */ }
+    return;
+  }
+
   const [tabPart, targetSiteId] = rawHash.split(':');
   if (targetSiteId) {
     if (tabPart === 'sites') editingSiteId = decodeURIComponent(targetSiteId);
@@ -2700,8 +3831,20 @@ async function bootstrap() {
   }
   switchTab(tabPart || 'overview', true);
   requestAnimationFrame(() => updateTabSlider(false));
-  await loadAll(true);
+  await loadAll(isInitial);
 }
+
+// 解析深链接（支持 #sites:<siteId> / #sniffer:<siteId> / #logs:<siteId> / #wizard[:<tabId>]）
+async function bootstrap() {
+  initAppVersion();
+  updateImportModeUI();
+  await initTheme();
+  await handleRouteHash(location.hash || '#overview', true);
+}
+
+window.addEventListener('hashchange', () => {
+  handleRouteHash(location.hash || '#overview', false);
+});
 
 bootstrap();
 

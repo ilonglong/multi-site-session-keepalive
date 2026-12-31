@@ -135,6 +135,7 @@ let selectedLogSiteId = null; // site.id 或 '__system__'
 let lastViewedSiteId = null;  // 记住切换系统日志前正在看的站点，点系统日志可优雅切回
 let currentLevelFilter = 'ALL';
 let popupThemeMode = 'auto';
+let quickGuardTab = null; // { tabId, title, domain, url, favIconUrl }
 let isDraggingPopupRow = false;
 let popupDragBlocked = false;
 let draggedPopupRowEl = null;
@@ -316,7 +317,10 @@ function renderSitesAndLogContext() {
   }
 
   if (siteSummaries.length === 0) {
-    $('sitesBox').innerHTML = '<div class="muted" style="padding:6px;">尚未配置保活网站，请点击右上角「设置页」添加。</div>';
+    $('sitesBox').innerHTML = `<div class="empty-popup-box">
+      <span>尚未配置保活网站，30 秒向导即可开启守护。</span>
+      <button type="button" class="primary xs" data-popup-open-wizard="1">+ 向导添加</button>
+    </div>`;
   } else {
     $('sitesBox').innerHTML = siteSummaries.map((item) => {
       const s = item.site;
@@ -402,10 +406,93 @@ function renderSitesAndLogContext() {
   renderLogs();
 }
 
+function matchPopupSiteDomain(urlObj, siteDomain) {
+  const d = String(siteDomain || '').trim().replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '').toLowerCase();
+  if (!d || !urlObj) return false;
+  const host = urlObj.host.toLowerCase();
+  const hostname = urlObj.hostname.toLowerCase();
+  if (d.startsWith('*.')) {
+    const suffix = d.slice(2);
+    return hostname === suffix || hostname.endsWith(`.${suffix}`);
+  }
+  return host === d || hostname === d;
+}
+
+async function openOptionsHash(hashStr) {
+  const targetUrl = chrome.runtime.getURL(`options.html${hashStr || ''}`);
+  const baseUrl = chrome.runtime.getURL('options.html');
+  const existing = await chrome.tabs.query({ url: `${baseUrl}*` }).catch(() => []);
+  if (existing && existing.length > 0) {
+    const t = existing[0];
+    await chrome.tabs.update(t.id, { url: targetUrl, active: true }).catch(() => {});
+    if (t.windowId) {
+      await chrome.windows.update(t.windowId, { focused: true }).catch(() => {});
+    }
+    return;
+  }
+  await chrome.tabs.create({ url: targetUrl });
+}
+
+async function refreshQuickGuardBar(sites) {
+  const bar = $('popupQuickGuardBar');
+  if (!bar) return;
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  const tab = tabs && tabs[0];
+  if (!tab || !tab.url || !/^https?:\/\//i.test(tab.url)) {
+    quickGuardTab = null;
+    bar.classList.remove('show');
+    return;
+  }
+  let u;
+  try { u = new URL(tab.url); } catch {
+    quickGuardTab = null;
+    bar.classList.remove('show');
+    return;
+  }
+  const alreadyGuarded = (sites || []).some((s) => matchPopupSiteDomain(u, s.domain));
+  if (alreadyGuarded) {
+    quickGuardTab = null;
+    bar.classList.remove('show');
+    return;
+  }
+
+  const cleanTitle = String(tab.title || u.host)
+    .replace(/\s*[-–—|·]\s*(登录|首页|工作台|主页|Sign\s*in|Login|Home)\s*$/i, '')
+    .trim()
+    .slice(0, 26) || u.host;
+  const safeDisplay = sanitizePopupUrl(tab.url) || u.host;
+  quickGuardTab = {
+    tabId: tab.id,
+    title: cleanTitle,
+    domain: u.host,
+    url: tab.url,
+    favIconUrl: tab.favIconUrl || ''
+  };
+
+  $('quickGuardTitle').textContent = `当前网页未守护：${cleanTitle}`;
+  $('quickGuardDomain').textContent = safeDisplay;
+  $('quickGuardDomain').title = safeDisplay;
+
+  const favWrap = $('quickGuardFav');
+  const favImg = favWrap.querySelector('img');
+  const favFb = favWrap.querySelector('.site-fav-fb');
+  favFb.textContent = (cleanTitle[0] || u.hostname[0] || '网').toUpperCase();
+  if (tab.favIconUrl && /^https?:|^data:image\//i.test(tab.favIconUrl)) {
+    favWrap.classList.remove('is-fallback');
+    favImg.onerror = () => favWrap.classList.add('is-fallback');
+    favImg.src = tab.favIconUrl;
+  } else {
+    favWrap.classList.add('is-fallback');
+    favImg.removeAttribute('src');
+  }
+  bar.classList.add('show');
+}
+
 async function refreshUI() {
   const data = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
   lastData = data;
   const { sites, siteSummaries, sniffer, inQuietHours } = data;
+  refreshQuickGuardBar(sites);
   const enabledCount = (sites || []).filter((s) => s.enabled).length;
   const openEnabledItems = (siteSummaries || []).filter((x) => x.site && x.site.enabled && x.tabCount > 0);
   const guardedCount = openEnabledItems.filter((x) => !x.expired && x.failures === 0 && x.hasPermission !== false).length;
@@ -593,6 +680,19 @@ $('btnEnableAll').addEventListener('click', async () => {
 $('btnDisableAll').addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ type: 'SET_ALL_SITES_ENABLED', enabled: false });
   await refreshUI();
+});
+
+$('btnQuickGuardCurrent').addEventListener('click', async () => {
+  if (!quickGuardTab) return;
+  await openOptionsHash(`#wizard:${encodeURIComponent(String(quickGuardTab.tabId))}`);
+});
+
+$('sitesBox').addEventListener('click', (e) => {
+  const wizBtn = e.target.closest('button[data-popup-open-wizard]');
+  if (wizBtn) {
+    e.stopPropagation();
+    openOptionsHash('#wizard');
+  }
 });
 
 $('btnOpenOptions').addEventListener('click', () => {

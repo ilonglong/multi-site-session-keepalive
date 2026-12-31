@@ -3,6 +3,7 @@ const DYNAMIC_CS_ID = 'kd-extra-domains-cs';
 const MAX_LOGS_PER_SITE = 500;
 const MAX_SYSTEM_LOGS = 200;
 const MAX_CANDIDATES_PER_SITE = 35;
+const WIZARD_SNIFF_KEY = '__wizard_draft__';
 
 const DEFAULT_GLOBAL = {
   autoProtectDiscard: true,
@@ -40,10 +41,18 @@ let runningLock = false;
 let cacheHydrated = false;
 let cachedSnifferUntil = 0;
 let cachedSnifferSiteId = '';
+let cachedSnifferDraftDomain = '';
 let cachedSites = [...DEFAULT_SITES];
 let cachedNeedSyncUntilBySite = {};
 const pendingRequests = new Map();
 const lastStorageSyncCheckBySite = new Map();
+let snifferWriteQueue = Promise.resolve();
+
+function enqueueSnifferUpdate(task) {
+  const run = snifferWriteQueue.then(task, task);
+  snifferWriteQueue = run.catch(() => {});
+  return run;
+}
 
 // ---------- 规范化与匹配工具 ----------
 function normalizeDomain(raw) {
@@ -554,6 +563,7 @@ async function loadData() {
   const sniffer = {
     activeUntil: Number(rawSniffer.activeUntil) || 0,
     targetSiteId: String(rawSniffer.targetSiteId || (sites[0] ? sites[0].id : '')),
+    draftDomain: normalizeDomain(rawSniffer.draftDomain || ''),
     candidatesBySite: rawSniffer.candidatesBySite || {}
   };
 
@@ -564,6 +574,7 @@ async function loadData() {
   cachedSites = sites;
   cachedSnifferUntil = sniffer.activeUntil;
   cachedSnifferSiteId = sniffer.targetSiteId;
+  cachedSnifferDraftDomain = sniffer.draftDomain;
   cachedNeedSyncUntilBySite = state.needTokenSyncBySite;
   cacheHydrated = true;
 
@@ -589,6 +600,7 @@ async function saveSites(sites) {
 async function saveSniffer(sniffer) {
   cachedSnifferUntil = Number(sniffer.activeUntil) || 0;
   cachedSnifferSiteId = String(sniffer.targetSiteId || '');
+  cachedSnifferDraftDomain = normalizeDomain(sniffer.draftDomain || '');
   await chrome.storage.local.set({ sniffer });
 }
 
@@ -1950,16 +1962,21 @@ chrome.webRequest.onBeforeRequest.addListener(
     }
 
     const now = Date.now();
-    // 快路径：仅拦截已配置站点的请求（对其他所有网页零开销）
+    // 快路径：仅拦截已配置站点或向导草稿域名的请求（对其他所有网页零开销）
     if (cacheHydrated) {
+      const isWizardSniffing = cachedSnifferUntil > now &&
+        cachedSnifferSiteId === WIZARD_SNIFF_KEY &&
+        !!cachedSnifferDraftDomain &&
+        matchSiteDomain(u, cachedSnifferDraftDomain);
       const matched = findMatchingSite(u, cachedSites);
-      if (!matched) return;
+      if (!matched && !isWizardSniffing) return;
 
-      const isSniffingThis = cachedSnifferUntil > now && cachedSnifferSiteId === matched.id;
-      const isSamePath = matched.enabled && matched.autoSyncToken &&
+      const isSniffingThis = isWizardSniffing ||
+        (matched && cachedSnifferUntil > now && cachedSnifferSiteId === matched.id);
+      const isSamePath = matched && matched.enabled && matched.autoSyncToken &&
         String(details.method || 'GET').toUpperCase() === matched.method &&
         u.pathname === getSitePathname(matched.endpointPath);
-      const isNeedSync = matched.enabled && matched.autoSyncToken && ((cachedNeedSyncUntilBySite[matched.id] || 0) > now);
+      const isNeedSync = matched && matched.enabled && matched.autoSyncToken && ((cachedNeedSyncUntilBySite[matched.id] || 0) > now);
 
       if (!isSniffingThis && !isSamePath && !isNeedSync) return;
     }
@@ -2029,61 +2046,78 @@ chrome.webRequest.onCompleted.addListener(
       let u;
       try { u = new URL(item.url); } catch { return; }
 
-      const matchedSite = findMatchingSite(u, sites);
-      if (!matchedSite) return;
-
       const now = Date.now();
-      const statusOk = details.statusCode >= 200 && details.statusCode < 300;
+      const matchedSite = findMatchingSite(u, sites);
+      const isWizardSniffing = sniffer.activeUntil > now &&
+        sniffer.targetSiteId === WIZARD_SNIFF_KEY &&
+        !!sniffer.draftDomain &&
+        matchSiteDomain(u, sniffer.draftDomain);
+      if (!matchedSite && !isWizardSniffing) return;
 
-      // 1) 若正在探测该站点，记录候选接口
-      if (sniffer.activeUntil > now && sniffer.targetSiteId === matchedSite.id) {
+      const statusOk = details.statusCode >= 200 && details.statusCode < 300;
+      const sniffBucketId = isWizardSniffing
+        ? WIZARD_SNIFF_KEY
+        : (sniffer.activeUntil > now && matchedSite && sniffer.targetSiteId === matchedSite.id ? matchedSite.id : '');
+
+      // 1) 若正在探测该站点（含向导草稿域名），串行写入候选接口避免并发请求互相覆盖
+      if (sniffBucketId) {
         const cls = classifyCandidate(item.pathWithQuery, item.method, item.body, details.statusCode);
         const key = `${item.method} ${item.pathWithQuery}`;
-        if (!sniffer.candidatesBySite[matchedSite.id]) {
-          sniffer.candidatesBySite[matchedSite.id] = [];
-        }
-        const list = sniffer.candidatesBySite[matchedSite.id];
-        const existing = list.find((c) => c.key === key);
-
         const mergedHeaders = { ...item.capturedHeaders };
         if (item.authHeader) mergedHeaders.Authorization = item.authHeader;
         const headersJson = Object.keys(mergedHeaders).length > 0 ? JSON.stringify(mergedHeaders) : '';
 
-        if (existing) {
-          existing.hits = (existing.hits || 1) + 1;
-          existing.lastSeen = now;
-          existing.statusCode = details.statusCode;
-          if (item.body) existing.body = item.body;
-          if (item.contentType) existing.contentType = item.contentType;
-          if (headersJson) existing.capturedHeaders = headersJson;
-          existing.level = cls.level;
-          existing.rank = cls.rank;
-          existing.tag = cls.tag;
-        } else {
-          list.push({
-            key,
-            siteId: matchedSite.id,
-            origin: item.origin,
-            pathWithQuery: item.pathWithQuery,
-            method: item.method,
-            contentType: item.contentType || 'application/json; charset=UTF-8',
-            body: item.body || '',
-            capturedHeaders: headersJson,
-            statusCode: details.statusCode,
-            hits: 1,
-            lastSeen: now,
-            level: cls.level,
-            rank: cls.rank,
-            tag: cls.tag
-          });
-        }
-        list.sort((a, b) => (a.rank - b.rank) || (b.hits - a.hits) || (b.lastSeen - a.lastSeen));
-        if (list.length > MAX_CANDIDATES_PER_SITE) list.length = MAX_CANDIDATES_PER_SITE;
-        await saveSniffer(sniffer);
+        await enqueueSnifferUpdate(async () => {
+          const latest = await loadData();
+          const curSniffer = latest.sniffer;
+          const curNow = Date.now();
+          const stillMatching = sniffBucketId === WIZARD_SNIFF_KEY
+            ? (curSniffer.activeUntil > curNow && curSniffer.targetSiteId === WIZARD_SNIFF_KEY && !!curSniffer.draftDomain && matchSiteDomain(u, curSniffer.draftDomain))
+            : (curSniffer.activeUntil > curNow && curSniffer.targetSiteId === sniffBucketId);
+          if (!stillMatching) return;
+
+          if (!curSniffer.candidatesBySite[sniffBucketId]) {
+            curSniffer.candidatesBySite[sniffBucketId] = [];
+          }
+          const list = curSniffer.candidatesBySite[sniffBucketId];
+          const existing = list.find((c) => c.key === key);
+
+          if (existing) {
+            existing.hits = (existing.hits || 1) + 1;
+            existing.lastSeen = curNow;
+            existing.statusCode = details.statusCode;
+            if (item.body) existing.body = item.body;
+            if (item.contentType) existing.contentType = item.contentType;
+            if (headersJson) existing.capturedHeaders = headersJson;
+            existing.level = cls.level;
+            existing.rank = cls.rank;
+            existing.tag = cls.tag;
+          } else {
+            list.push({
+              key,
+              siteId: sniffBucketId,
+              origin: item.origin,
+              pathWithQuery: item.pathWithQuery,
+              method: item.method,
+              contentType: item.contentType || 'application/json; charset=UTF-8',
+              body: item.body || '',
+              capturedHeaders: headersJson,
+              statusCode: details.statusCode,
+              hits: 1,
+              lastSeen: curNow,
+              level: cls.level,
+              rank: cls.rank,
+              tag: cls.tag
+            });
+          }
+          list.sort((a, b) => (a.rank - b.rank) || (b.hits - a.hits) || (b.lastSeen - a.lastSeen));
+          if (list.length > MAX_CANDIDATES_PER_SITE) list.length = MAX_CANDIDATES_PER_SITE;
+          await saveSniffer(curSniffer);
+        });
       }
 
       // 2) 自动同步最新 Token（仅对已启用站点且采信 HTTP 2xx 成功请求，锁定原业务操作，仅更新鉴权字段）
-      if (!matchedSite.enabled || !matchedSite.autoSyncToken || !statusOk) return;
+      if (!matchedSite || !matchedSite.enabled || !matchedSite.autoSyncToken || !statusOk) return;
 
       const freshHeaderTokens = {};
       if (item.authHeader) freshHeaderTokens.authorization = item.authHeader;
@@ -2671,14 +2705,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'START_SNIFFER') {
+      const durationSec = Math.min(600, Math.max(30, Number(msg.durationSec) || 120));
+      if (msg.draftDomain) {
+        const draftDomain = normalizeDomain(msg.draftDomain);
+        if (!draftDomain) {
+          sendResponse({ ok: false, error: '无效的探测域名，请检查网址格式。' });
+          return;
+        }
+        sniffer.activeUntil = Date.now() + durationSec * 1000;
+        sniffer.targetSiteId = WIZARD_SNIFF_KEY;
+        if (msg.clearPrevious !== false || sniffer.draftDomain !== draftDomain) {
+          if (!sniffer.candidatesBySite) sniffer.candidatesBySite = {};
+          sniffer.candidatesBySite[WIZARD_SNIFF_KEY] = [];
+        }
+        sniffer.draftDomain = draftDomain;
+        await saveSniffer(sniffer);
+        await updateBadge('SCAN', '#2563eb');
+        sendResponse({ ok: true, sniffer });
+        return;
+      }
+
       const targetSite = sites.find((s) => s.id === msg.siteId) || sites[0];
       if (!targetSite) {
         sendResponse({ ok: false, error: '请先至少添加一个保活网站后再开始探测。' });
         return;
       }
-      const durationSec = Math.min(600, Math.max(30, Number(msg.durationSec) || 120));
       sniffer.activeUntil = Date.now() + durationSec * 1000;
       sniffer.targetSiteId = targetSite.id;
+      sniffer.draftDomain = '';
       await saveSniffer(sniffer);
       appendSiteLog(state, targetSite.id, 'INFO', targetSite.domain, `已开启接口自动探测（持续 ${durationSec} 秒），请在该网站页面进行一次只读查看操作。`);
       await saveState(state);
@@ -2689,6 +2743,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (msg.type === 'STOP_SNIFFER') {
       sniffer.activeUntil = 0;
+      if (msg.clearDraft) {
+        sniffer.draftDomain = '';
+        if (sniffer.candidatesBySite) delete sniffer.candidatesBySite[WIZARD_SNIFF_KEY];
+        if (sniffer.targetSiteId === WIZARD_SNIFF_KEY) {
+          sniffer.targetSiteId = sites[0] ? sites[0].id : '';
+        }
+      }
       await saveSniffer(sniffer);
       await syncActionUI(sites, state, sniffer, globalConfig);
       sendResponse({ ok: true, sniffer });
